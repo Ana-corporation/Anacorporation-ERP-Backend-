@@ -86,8 +86,8 @@ export const BomRunSchema = z.object({
     (value) => (typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : value),
     z.string().regex(/^[1-9]\d*$/, 'Quantity must be a whole number greater than 0'),
   ),
-  warehouseId: bigintIdSchema,
-  requiredDate: dateSchema,
+  warehouseId: optionalNullableBigintIdSchema.optional(),
+  requiredDate: optionalDateSchema,
 });
 
 export class BomRunDto extends createZodDto(BomRunSchema) {}

@@ -2,7 +2,9 @@ import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Q
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermissions } from '@/common/decorators/auth.decorators';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { ForbiddenException } from '@/common/exceptions/business.exception';
 import { AuthenticatedUser } from '@/common/interfaces/auth.interface';
+import { checkPermissionCode } from '@/common/utils/permission-check.util';
 import { parseBigIntId } from '@/common/utils/bigint.util';
 import { assertCompanyAccess } from '@/common/utils/company-access.util';
 import { BomLinesService, parseId } from './bom-lines.service';
@@ -41,9 +43,11 @@ export class BomsController {
   // ---------- static routes first
 
   @Get()
-  @RequirePermissions('boms:view')
   @ApiOperation({ summary: 'List BOMs (latest version of each by default; allVersions=true for all)' })
   list(@Param('companyId') companyId: string, @Query() query: BomListQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    if (!checkPermissionCode(user, 'boms:view') && !checkPermissionCode(user, 'items:view')) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
     return this.boms.list(this.scope(companyId, user), query, user);
   }
 

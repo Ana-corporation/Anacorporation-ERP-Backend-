@@ -205,8 +205,8 @@ export class PurchaseRequirementsService {
           bomVersion: preview.bomVersion,
           bomNumber: preview.bomNumber,
           machineQty: D(dto.machineQty),
-          warehouseId: parseBigIntId(dto.warehouseId, 'warehouseId'),
-          requiredDate: asDate(dto.requiredDate),
+          warehouseId: parseBigIntId(preview.warehouseId, 'warehouseId'),
+          requiredDate: asDate(preview.requiredDate),
           linesSnapshot: preview.lines as unknown as Prisma.InputJsonValue,
           idempotencyKey: idempotencyKey?.trim(),
           createdBy: actor,
@@ -226,10 +226,10 @@ export class PurchaseRequirementsService {
             bomVersion: line.bomVersion,
             bomNumber: line.bomNumber,
             itemId: parseBigIntId(line.itemId, 'itemId'),
-            warehouseId: parseBigIntId(dto.warehouseId, 'warehouseId'),
+            warehouseId: parseBigIntId(preview.warehouseId, 'warehouseId'),
             uomId: parseBigIntId(line.uomId, 'uomId'),
             requiredQty: D(line.shortageQty),
-            requiredDate: asDate(dto.requiredDate),
+            requiredDate: asDate(preview.requiredDate),
             suggestedVendorId: line.suggestedVendorId ? parseBigIntId(line.suggestedVendorId, 'suggestedVendorId') : null,
             status: PurchaseRequirementStatus.APPROVED,
             createdBy: actor,
@@ -289,7 +289,24 @@ export class PurchaseRequirementsService {
   private async expandBom(companyId: bigint, dto: BomRunDto, db: PurchaseTx | PrismaService = this.prisma) {
     const machineId = parseBigIntId(dto.machineId, 'machineId');
     const bomId = parseBigIntId(dto.bomId, 'bomId');
-    const warehouseId = parseBigIntId(dto.warehouseId, 'warehouseId');
+    const requiredDate = dto.requiredDate || new Date().toISOString().slice(0, 10);
+    const requestedWarehouse = dto.warehouseId || null;
+    let warehouseId: bigint;
+    let companyWideStock = false;
+    if (requestedWarehouse) {
+      warehouseId = parseBigIntId(requestedWarehouse, 'warehouseId');
+      const warehouse = await db.warehouse.findFirst({ where: { warehouseId, companyId, deletedAt: null }, select: { warehouseId: true } });
+      if (!warehouse) fail('Warehouse was not found', 'WAREHOUSE_NOT_FOUND', HttpStatus.NOT_FOUND);
+    } else {
+      const warehouse = await db.warehouse.findFirst({
+        where: { companyId, deletedAt: null },
+        orderBy: { warehouseId: 'asc' },
+        select: { warehouseId: true },
+      });
+      if (!warehouse) fail('Warehouse was not found', 'WAREHOUSE_NOT_FOUND', HttpStatus.NOT_FOUND);
+      warehouseId = warehouse.warehouseId;
+      companyWideStock = true;
+    }
     const machines = await db.$queryRaw<{ machine_id: bigint; machine_code: string }[]>`
       SELECT machine_id, machine_code FROM machines
       WHERE company_id = ${companyId} AND machine_id = ${machineId} AND deleted_at IS NULL
@@ -301,8 +318,6 @@ export class PurchaseRequirementsService {
     `;
     if (!boms[0]) fail('BOM was not found', 'BOM_NOT_FOUND', HttpStatus.NOT_FOUND);
     if (boms[0].status !== 'RELEASED') fail('Only a released BOM can create requirements', 'BOM_NOT_RELEASED');
-    const warehouse = await db.warehouse.findFirst({ where: { warehouseId, companyId, deletedAt: null }, select: { warehouseId: true } });
-    if (!warehouse) fail('Warehouse was not found', 'WAREHOUSE_NOT_FOUND', HttpStatus.NOT_FOUND);
     const lines = await db.$queryRaw<BomLine[]>`
       SELECT bl.bom_line_id, bl.line_type::text AS line_type, bl.parent_line_id, bl.component_item_id,
              bl.quantity, bl.uom_id, i.item_code, i.old_code, i.description
@@ -332,10 +347,15 @@ export class PurchaseRequirementsService {
     }
     const result = [];
     for (const line of grouped.values()) {
-      const stock = await db.$queryRaw<{ qty: Prisma.Decimal }[]>`
-        SELECT COALESCE(SUM(quantity), 0) AS qty FROM stock_balances
-        WHERE company_id = ${companyId} AND item_id = ${line.itemId} AND warehouse_id = ${warehouseId}
-      `;
+      const stock = companyWideStock
+        ? await db.$queryRaw<{ qty: Prisma.Decimal }[]>`
+            SELECT COALESCE(SUM(quantity), 0) AS qty FROM stock_balances
+            WHERE company_id = ${companyId} AND item_id = ${line.itemId}
+          `
+        : await db.$queryRaw<{ qty: Prisma.Decimal }[]>`
+            SELECT COALESCE(SUM(quantity), 0) AS qty FROM stock_balances
+            WHERE company_id = ${companyId} AND item_id = ${line.itemId} AND warehouse_id = ${warehouseId}
+          `;
       const available = D(stock[0]?.qty ?? 0);
       const shortage = line.required.minus(available);
       const item = await db.item.findFirst({
@@ -357,7 +377,13 @@ export class PurchaseRequirementsService {
         bomNumber: boms[0].bom_number,
       });
     }
-    return { bomVersion: boms[0].version, bomNumber: boms[0].bom_number, lines: result };
+    return {
+      bomVersion: boms[0].version,
+      bomNumber: boms[0].bom_number,
+      warehouseId: warehouseId.toString(),
+      requiredDate,
+      lines: result,
+    };
   }
 
   private async companyCurrency(companyId: bigint, db: PurchaseTx | PrismaService = this.prisma) {

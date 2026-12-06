@@ -6,7 +6,7 @@ describe('BomsController permissions', () => {
   const permissions = (name: string) => Reflect.getMetadata(PERMISSIONS_KEY, proto[name]);
 
   it('release / revise / obsolete are separate from edit', () => {
-    expect(permissions('list')).toEqual(['boms:view']);
+    expect(permissions('list')).toBeUndefined();
     expect(permissions('get')).toEqual(['boms:view']);
     expect(permissions('whereUsed')).toEqual(['boms:view']);
     expect(permissions('byItem')).toEqual(['boms:view']);
