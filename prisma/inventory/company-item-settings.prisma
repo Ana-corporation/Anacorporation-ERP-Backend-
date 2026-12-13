@@ -5,6 +5,8 @@ model CompanyItemSettings {
   companyId      BigInt       @unique @map("company_id")
   itemCodeMode   ItemCodeMode @default(AUTO) @map("item_code_mode")
   itemCodePrefix String       @default("ITM") @map("item_code_prefix") @db.VarChar(10)
+  /// Percent added to minimum quantity before a low-stock email. 25 → threshold ceil(MMQ × 1.25).
+  mmqAlertBufferPercent Decimal @default(25) @map("mmq_alert_buffer_percent") @db.Decimal(5, 2)
   createdBy      BigInt?      @map("created_by")
   createdAt      DateTime     @default(now()) @map("created_at")
   updatedBy      BigInt?      @map("updated_by")

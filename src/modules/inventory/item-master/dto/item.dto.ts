@@ -194,6 +194,8 @@ export const UpdateItemSettingsSchema = z.object({
     .max(10)
     .regex(/^[A-Za-z0-9]+$/, 'itemCodePrefix must be alphanumeric')
     .optional(),
+  /** Percent added to minimum quantity for the low-stock email. Omitted leaves the saved value. */
+  mmqAlertBufferPercent: z.number().min(0).max(100).optional(),
 });
 
 export const ItemListQuerySchema = ListQuerySchema.extend({

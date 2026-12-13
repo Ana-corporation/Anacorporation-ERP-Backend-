@@ -17,7 +17,7 @@ export class AuthRepository {
    * Bump SECURITY_ORG_SEED_VERSION when backfill codes expand so running
    * Node processes re-attach new ADMIN packs without a full redeploy dance.
    */
-  private static readonly SECURITY_ORG_SEED_VERSION = 6;
+  private static readonly SECURITY_ORG_SEED_VERSION = 8;
   private static securityOrgSeedReadyVersion = 0;
   private static securityOrgSeedInFlight: Promise<void> | null = null;
 
@@ -39,16 +39,16 @@ export class AuthRepository {
    * every company role with roleCode === 'ADMIN' (DEMO_ACME ADMIN001 included).
    * Idempotent + single-flight — safe on concurrent login /me / signup.
    */
-  async ensurePermissionsSeeded() {
+  async ensurePermissionsSeeded(): Promise<boolean> {
     if (
       AuthRepository.securityOrgSeedReadyVersion ===
       AuthRepository.SECURITY_ORG_SEED_VERSION
     ) {
-      return;
+      return false;
     }
     if (AuthRepository.securityOrgSeedInFlight) {
       await AuthRepository.securityOrgSeedInFlight;
-      return;
+      return true;
     }
 
     AuthRepository.securityOrgSeedInFlight = this.runSecurityOrgSeed()
@@ -61,6 +61,7 @@ export class AuthRepository {
       });
 
     await AuthRepository.securityOrgSeedInFlight;
+    return true;
   }
 
   private async runSecurityOrgSeed() {

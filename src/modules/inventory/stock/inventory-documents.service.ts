@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import {
   InventoryDocumentStatus,
   InventoryDocumentType,
@@ -19,7 +19,8 @@ import {
   InventoryLineResolverService,
   ResolvedInventoryLine,
 } from './inventory-line-resolver.service';
-import { StockMovementInput, StockPostingService, stockKey } from './stock-posting.service';
+import { MmqAlertService } from './mmq-alert.service';
+import { StockLocationKey, StockMovementInput, StockPostingService, stockKey } from './stock-posting.service';
 import { SubcontractorLocationService } from './subcontractor-location.service';
 
 export const INVENTORY_DOCUMENT_ERROR_CODES = {
@@ -78,6 +79,7 @@ export class InventoryDocumentsService {
     private readonly stockPosting: StockPostingService,
     private readonly auditService: AuditService,
     private readonly subcontractor: SubcontractorLocationService,
+    @Optional() private readonly mmqAlerts?: MmqAlertService,
   ) {}
 
   private inTransaction<T>(
@@ -212,6 +214,7 @@ export class InventoryDocumentsService {
     const documentId = parseBigIntId(id);
     const actor = BigInt(actorId);
 
+    let touched: StockLocationKey[] = [];
     const posted = await this.inTransaction(
       async (tx) => {
         const now = new Date();
@@ -257,7 +260,7 @@ export class InventoryDocumentsService {
           await this.assertNotBeforeOpening(tx, company, doc.documentDate, resolved);
         }
         const movements = await this.buildMovements(tx, company, doc, resolved);
-        await this.stockPosting.applyMovements(tx, company, actor, movements);
+        touched = await this.stockPosting.applyMovements(tx, company, actor, movements);
         return {
           documentNumber: doc.documentNumber,
           movements: movements.filter((m) => !m.quantity.isZero()).length,
@@ -265,6 +268,7 @@ export class InventoryDocumentsService {
       },
       { timeout: POST_TIMEOUT_MS },
     );
+    await this.mmqAlerts?.notifyLocations(company, touched);
     await this.audit(companyId, actorId, UserAuditAction.update, type, documentId, {
       action: 'post',
       ...posted,
@@ -320,8 +324,8 @@ export class InventoryDocumentsService {
     });
     const doc = (await this.repository.findDetail(tx, company, type, created.documentId))!;
     const movements = await this.buildMovements(tx, company, doc, lines);
-    await this.stockPosting.applyMovements(tx, company, actor, movements);
-    return created;
+    const touched = await this.stockPosting.applyMovements(tx, company, actor, movements);
+    return { ...created, touched };
   }
 
   /**

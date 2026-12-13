@@ -316,16 +316,19 @@ export class ItemsRepository {
 
   updateItemSettings(
     companyId: string,
-    data: { itemCodeMode: 'AUTO' | 'MANUAL'; itemCodePrefix?: string },
+    data: { itemCodeMode: 'AUTO' | 'MANUAL'; itemCodePrefix?: string; mmqAlertBufferPercent?: number },
     actorId?: string,
   ) {
     const cid = parseBigIntId(companyId);
+    const buffer =
+      data.mmqAlertBufferPercent !== undefined ? new Prisma.Decimal(data.mmqAlertBufferPercent) : undefined;
     return this.prisma.companyItemSettings.upsert({
       where: { companyId: cid },
       create: {
         companyId: cid,
         itemCodeMode: data.itemCodeMode,
         itemCodePrefix: (data.itemCodePrefix ?? 'ITM').toUpperCase(),
+        ...(buffer !== undefined ? { mmqAlertBufferPercent: buffer } : {}),
         createdBy: actorId ? parseBigIntId(actorId) : undefined,
       },
       update: {
@@ -333,6 +336,7 @@ export class ItemsRepository {
         ...(data.itemCodePrefix !== undefined
           ? { itemCodePrefix: data.itemCodePrefix.toUpperCase() }
           : {}),
+        ...(buffer !== undefined ? { mmqAlertBufferPercent: buffer } : {}),
         updatedBy: actorId ? parseBigIntId(actorId) : undefined,
         updatedAt: new Date(),
       },

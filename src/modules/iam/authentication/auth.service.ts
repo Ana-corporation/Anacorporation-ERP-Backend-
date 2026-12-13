@@ -46,14 +46,15 @@ export class AuthService {
   ) {}
 
   /** Never fail auth because catalog backfill hiccuped — log and continue. */
-  private async safeEnsurePermissionsSeeded(context: string) {
+  private async safeEnsurePermissionsSeeded(context: string): Promise<boolean> {
     try {
-      await this.authRepository.ensurePermissionsSeeded();
+      return await this.authRepository.ensurePermissionsSeeded();
     } catch (err) {
       this.logger.error(
         `ensurePermissionsSeeded failed during ${context}; continuing without blocking auth`,
         err instanceof Error ? err.stack : err,
       );
+      return false;
     }
   }
 
@@ -402,6 +403,12 @@ export class AuthService {
   ): Promise<AuthenticatedUser | null> {
     const valid = await this.authSessionService.validateCompanySession(sessionId);
     if (!valid) return null;
+
+    // Grant newly added ADMIN permissions (such as mmq:edit) before the cached context is read.
+    const permissionsRefreshed = await this.safeEnsurePermissionsSeeded('getUserContext');
+    if (permissionsRefreshed) {
+      await this.userContextCache.invalidate(userId, companyId);
+    }
 
     const cached = await this.userContextCache.get(userId, companyId);
     if (cached && cached.sessionId === sessionId) {

@@ -20,7 +20,7 @@ const PRODUCT_PERMISSIONS = PRODUCT_MODULES.flatMap((mod) =>
 export const SUPPLY_CHAIN_RESOURCES = [
   { resource: 'vendors', displayName: 'Vendors' },
   { resource: 'items', displayName: 'Items' },
-  /** Current Stock + Stock Ledger (read-only; only :view is used) */
+  /** Current Stock + Stock Ledger. Viewing only; minimum quantity is mmq:edit / mmq:delete. */
   { resource: 'inventory_stock', displayName: 'Inventory Stock' },
   /** Inventory documents: :approve = Post */
   { resource: 'opening_stock', displayName: 'Opening Stock' },
@@ -42,6 +42,29 @@ export const SUPPLY_CHAIN_RESOURCE_PERMISSIONS = SUPPLY_CHAIN_RESOURCES.flatMap(
     resourceDisplayName: r.displayName,
   })),
 );
+
+/**
+ * Minimum quantity on Current Stock. Not part of SUPPLY_CHAIN_RESOURCES, so a
+ * legacy supply-chain:edit grant does not allow edit or delete.
+ */
+export const SUPPLY_CHAIN_MMQ_PERMISSIONS = [
+  {
+    module: 'supply-chain' as const,
+    code: 'mmq:edit',
+    name: 'MMQ — Edit minimum quantity',
+    action: 'edit' as const,
+    resource: 'mmq' as const,
+    resourceDisplayName: 'MMQ' as const,
+  },
+  {
+    module: 'supply-chain' as const,
+    code: 'mmq:delete',
+    name: 'MMQ — Delete minimum quantity',
+    action: 'delete' as const,
+    resource: 'mmq' as const,
+    resourceDisplayName: 'MMQ' as const,
+  },
+] as const;
 
 /** Expand legacy `supply-chain:{action}` → every Supply Chain resource code. */
 export function expandSupplyChainModulePermission(code: string): string[] {
@@ -266,6 +289,7 @@ export const PERMISSIONS = [
   ...ADMIN_PERMISSIONS,
   ...PRODUCT_PERMISSIONS,
   ...SUPPLY_CHAIN_RESOURCE_PERMISSIONS,
+  ...SUPPLY_CHAIN_MMQ_PERMISSIONS,
   ...CRM_RESOURCE_PERMISSIONS,
   ...CRM_SPECIAL_PERMISSIONS,
   ...MANUFACTURING_RESOURCE_PERMISSIONS,
@@ -340,6 +364,7 @@ export const COMPANY_ADMIN_MODULE_SETTINGS_PERMISSION_CODES = [
  */
 export const COMPANY_ADMIN_PRODUCT_PERMISSION_CODES = [
   ...SUPPLY_CHAIN_RESOURCE_PERMISSIONS.map((p) => p.code),
+  ...SUPPLY_CHAIN_MMQ_PERMISSIONS.map((p) => p.code),
   ...CRM_RESOURCE_PERMISSIONS.map((p) => p.code),
   ...CRM_SPECIAL_PERMISSIONS.map((p) => p.code),
   ...MANUFACTURING_RESOURCE_PERMISSIONS.map((p) => p.code),

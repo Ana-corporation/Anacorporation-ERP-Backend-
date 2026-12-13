@@ -1,13 +1,21 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Injectable, Optional } from '@nestjs/common';
+import { Prisma, UserAuditAction } from '@prisma/client';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { AuditService } from '@/infrastructure/audit/audit.service';
 import { getPaginationParams } from '@/common/dto/pagination.dto';
+import { NotFoundException } from '@/common/exceptions/business.exception';
 import { parseBigIntId, serialize } from '@/common/utils/bigint.util';
 import { toPaginatedResult } from '@/common/utils/pagination.util';
 import { DataAccessPoliciesService } from '@/modules/iam/data-access-policies/data-access-policies.service';
-import { AvailableQtyQueryDto, CurrentStockQueryDto, StockLedgerQueryDto } from './dto/stock-query.dto';
+import {
+  AvailableQtyQueryDto,
+  CurrentStockQueryDto,
+  StockLedgerQueryDto,
+  UpdateMinimumQuantityDto,
+} from './dto/stock-query.dto';
 import { itemInventoryUom } from './inventory-line-resolver.service';
+import { MmqAlertService } from './mmq-alert.service';
+import { clampBufferPercent, isAtOrBelowMmqAlert, mmqAlertThreshold } from './mmq-alert.util';
 import { StockPostingService } from './stock-posting.service';
 
 type LedgerRow = {
@@ -60,6 +68,7 @@ export class StockQueryService {
     private readonly auditService: AuditService,
     private readonly dataAccessPoliciesService: DataAccessPoliciesService,
     private readonly stockPosting: StockPostingService,
+    @Optional() private readonly mmqAlerts?: MmqAlertService,
   ) {}
 
   /** Available qty for one Part + Store + Bin (Issue / Transfer line picker). */
@@ -155,7 +164,28 @@ export class StockQueryService {
       this.prisma.stockBalance.count({ where }),
     ]);
 
-    const items = rows.map((row) => ({
+    const places = new Map<string, { itemId: bigint; warehouseId: bigint }>();
+    for (const row of rows) {
+      places.set(`${row.itemId}:${row.warehouseId}`, { itemId: row.itemId, warehouseId: row.warehouseId });
+    }
+    const minimumRows = places.size
+      ? await this.prisma.itemWarehouseStock.findMany({
+          where: { companyId: company, OR: [...places.values()] },
+          select: { itemId: true, warehouseId: true, minimumQty: true },
+        })
+      : [];
+    const minimumByPlace = new Map(
+      minimumRows.map((row) => [`${row.itemId}:${row.warehouseId}`, row.minimumQty]),
+    );
+    const settings = await this.prisma.companyItemSettings.findUnique({
+      where: { companyId: company },
+      select: { mmqAlertBufferPercent: true },
+    });
+    const alertBufferPercent = clampBufferPercent(settings?.mmqAlertBufferPercent);
+
+    const items = rows.map((row) => {
+      const minimum = minimumByPlace.get(`${row.itemId}:${row.warehouseId}`) ?? null;
+      const item = {
       stockBalanceId: row.stockBalanceId,
       itemId: row.itemId,
       partNumber: row.item.itemCode,
@@ -179,9 +209,94 @@ export class StockQueryService {
       binName: row.storageBin?.binName ?? null,
       uom: itemInventoryUom(row.item.inventoryJson),
       quantity: row.quantity,
+      minimumQuantity: minimum,
+      alertBufferPercent,
+      alertThreshold: null as Prisma.Decimal | null,
+      stockStatus: null as 'LOW' | 'NORMAL' | null,
       updatedAt: row.updatedAt ?? row.createdAt,
-    }));
+    };
+    if (minimum && minimum.gt(0)) {
+      const threshold = mmqAlertThreshold(minimum, alertBufferPercent);
+      item.alertThreshold = threshold;
+      item.stockStatus = isAtOrBelowMmqAlert(new Prisma.Decimal(row.quantity), minimum, alertBufferPercent)
+        ? 'LOW'
+        : 'NORMAL';
+    }
+    return item;
+    });
     return serialize(toPaginatedResult(items, total, page, limit));
+  }
+
+  /**
+   * Store-wise minimum for one material. Writes item_warehouse_stock.minimum_qty only.
+   * On-hand stays with stock posting. A missing warehouse-stock row is created from current balances.
+   */
+  async updateMinimumQuantity(companyId: string, userId: string, dto: UpdateMinimumQuantityDto) {
+    const company = parseBigIntId(companyId, 'companyId');
+    const itemId = BigInt(dto.itemId);
+    const warehouseId = BigInt((dto.inventoryLocationId || dto.warehouseId)!);
+    await this.dataAccessPoliciesService.assertWarehouseScope(userId, companyId, warehouseId.toString());
+
+    const balance = await this.prisma.stockBalance.findFirst({
+      where: { companyId: company, itemId, warehouseId },
+      select: { stockBalanceId: true },
+    });
+    if (!balance) throw new NotFoundException('Current stock');
+
+    const existing = await this.prisma.itemWarehouseStock.findUnique({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+      select: { minimumQty: true, qtyOnHand: true },
+    });
+    let qtyOnHand = existing?.qtyOnHand ?? null;
+    if (!existing) {
+      const totals = await this.prisma.stockBalance.aggregate({
+        where: { companyId: company, itemId, warehouseId },
+        _sum: { quantity: true },
+      });
+      qtyOnHand = totals._sum.quantity ?? new Prisma.Decimal(0);
+    }
+
+    const minimumQty = dto.minimumQuantity == null ? null : new Prisma.Decimal(dto.minimumQuantity);
+    const actor = parseBigIntId(userId);
+    const row = await this.prisma.itemWarehouseStock.upsert({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+      create: {
+        companyId: company,
+        itemId,
+        warehouseId,
+        qtyOnHand: qtyOnHand ?? new Prisma.Decimal(0),
+        minimumQty,
+        createdBy: actor,
+      },
+      update: {
+        minimumQty,
+        updatedBy: actor,
+        updatedAt: new Date(),
+      },
+    });
+
+    await this.auditService.log({
+      companyId,
+      performedBy: userId,
+      action: UserAuditAction.update,
+      entityName: 'ItemWarehouseStock',
+      entityId: row.itemWarehouseStockId.toString(),
+      oldValue: { minimumQuantity: existing?.minimumQty?.toString() ?? null },
+      newValue: {
+        itemId: itemId.toString(),
+        inventoryLocationId: warehouseId.toString(),
+        minimumQuantity: row.minimumQty?.toString() ?? null,
+      },
+    });
+
+    await this.mmqAlerts?.notifyItemWarehouse(company, itemId, warehouseId);
+
+    return serialize({
+      itemId,
+      inventoryLocationId: warehouseId,
+      warehouseId,
+      minimumQuantity: row.minimumQty,
+    });
   }
 
   /**

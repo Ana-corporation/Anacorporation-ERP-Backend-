@@ -35,7 +35,10 @@ run('Inventory stock (database)', () => {
 
   const prisma = new PrismaService();
   const unrestricted = { isRestricted: false, branchIds: [], departmentIds: [], warehouseIds: [] };
-  const scope = { resolveUserDataScope: jest.fn(async () => unrestricted) };
+  const scope = {
+    resolveUserDataScope: jest.fn(async () => unrestricted),
+    assertWarehouseScope: jest.fn(async () => undefined),
+  };
   const audit = new AuditService(prisma);
   const docs = new InventoryDocumentsService(
     prisma,
@@ -420,6 +423,7 @@ run('Inventory stock (database)', () => {
       ['P-100', 'MAIN', 'A-01', '25'],
       ['P-100', 'YARD', null, '5'],
     ]);
+    expect(current.items.map((r: Doc) => r.minimumQuantity)).toEqual([null, null]);
 
     const otherCompany: Doc = await stock.currentStock(b.companyId, actor, { page: 1, limit: 20 } as never);
     expect(otherCompany.items).toHaveLength(0);
@@ -439,6 +443,44 @@ run('Inventory stock (database)', () => {
     const listB: Doc = await docs.list(OPENING_STOCK, b.companyId, { page: 1, limit: 20 } as never);
     expect(listB.total).toBe(0);
     await docs.remove(OPENING_STOCK, a.companyId, draft.documentId, actor);
+  });
+
+  it('sets and clears the store minimum quantity without changing on-hand', async () => {
+    const saved: Doc = await stock.updateMinimumQuantity(a.companyId, actor, {
+      itemId: a.itemId,
+      inventoryLocationId: a.binnedId,
+      minimumQuantity: '12.5',
+    });
+    expect(saved).toMatchObject({
+      itemId: a.itemId,
+      inventoryLocationId: a.binnedId,
+      minimumQuantity: '12.5',
+    });
+
+    const current: Doc = await stock.currentStock(a.companyId, actor, {
+      inventoryLocationId: a.binnedId,
+      page: 1,
+      limit: 20,
+    } as never);
+    expect(current.items[0]).toMatchObject({ partNumber: 'P-100', quantity: '25', minimumQuantity: '12.5' });
+
+    const held = await prisma.itemWarehouseStock.findFirst({
+      where: { itemId: BigInt(a.itemId), warehouseId: BigInt(a.binnedId) },
+    });
+    expect(held?.qtyOnHand.toString()).toBe('25');
+    expect(held?.minimumQty?.toString()).toBe('12.5');
+
+    const cleared: Doc = await stock.updateMinimumQuantity(a.companyId, actor, {
+      itemId: a.itemId,
+      inventoryLocationId: a.binnedId,
+      minimumQuantity: null,
+    });
+    expect(cleared.minimumQuantity).toBeNull();
+    const after = await prisma.itemWarehouseStock.findFirst({
+      where: { itemId: BigInt(a.itemId), warehouseId: BigInt(a.binnedId) },
+    });
+    expect(after?.minimumQty).toBeNull();
+    expect(after?.qtyOnHand.toString()).toBe('25');
   });
 
   it('restricted users only see warehouses in their data access policy', async () => {

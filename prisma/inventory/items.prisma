@@ -122,6 +122,7 @@ model ItemWarehouseStock {
   qtyOrdered   Decimal @default(0) @map("qty_ordered") @db.Decimal(18, 6)
 
   requiredQty Decimal? @map("required_qty") @db.Decimal(18, 6)
+  /// Minimum on-hand for this material in this store. Current Stock edits this; stock posting does not.
   minimumQty  Decimal? @map("minimum_qty") @db.Decimal(18, 6)
   maximumQty  Decimal? @map("maximum_qty") @db.Decimal(18, 6)
 

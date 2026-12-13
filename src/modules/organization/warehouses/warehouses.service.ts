@@ -1,11 +1,12 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { Prisma, StockMovementType, UserAuditAction, Warehouse } from '@prisma/client';
 import { AuditService } from '@/infrastructure/audit/audit.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { BusinessException, NotFoundException } from '@/common/exceptions/business.exception';
 import { parseBigIntId, serialize } from '@/common/utils/bigint.util';
 import { toPaginatedResult } from '@/common/utils/pagination.util';
-import { StockPostingService } from '@/modules/inventory/stock/stock-posting.service';
+import { MmqAlertService } from '@/modules/inventory/stock/mmq-alert.service';
+import { StockLocationKey, StockPostingService } from '@/modules/inventory/stock/stock-posting.service';
 import { BranchesRepository } from '../branches/branches.repository';
 import { CreateWarehouseDto, UpdateWarehouseDto, WarehouseListQueryDto } from './dto/warehouse.dto';
 import { WarehousesRepository } from './warehouses.repository';
@@ -43,6 +44,7 @@ export class WarehousesService {
     private readonly auditService: AuditService,
     private readonly prisma: PrismaService,
     private readonly stockPosting: StockPostingService,
+    @Optional() private readonly mmqAlerts?: MmqAlertService,
   ) {}
 
   private async validateBranch(companyId: string, branchId?: string | null, required = false) {
@@ -280,7 +282,7 @@ export class WarehousesService {
     const warehouse = parseBigIntId(warehouseId);
     const actor = parseBigIntId(actorId);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const db = tx as unknown as Prisma.TransactionClient;
       const location = await db.warehouse.findFirst({
         where: { warehouseId: warehouse, companyId: company, deletedAt: null },
@@ -315,7 +317,7 @@ export class WarehousesService {
 
       const balances = await this.stockPosting.unbinnedBalancesWithStock(db, warehouse);
       if (balances.length === 0) {
-        return { migratedLines: 0, unassignedBinId: unassigned.storageBinId.toString() };
+        return { migratedLines: 0, unassignedBinId: unassigned.storageBinId.toString(), touched: [] as StockLocationKey[] };
       }
 
       const now = new Date();
@@ -360,9 +362,15 @@ export class WarehousesService {
         ];
       });
 
-      await this.stockPosting.applyMovements(db, company, actor, movements);
-      return { migratedLines: balances.length, unassignedBinId: unassigned.storageBinId.toString() };
+      const touched = await this.stockPosting.applyMovements(db, company, actor, movements);
+      return {
+        migratedLines: balances.length,
+        unassignedBinId: unassigned.storageBinId.toString(),
+        touched,
+      };
     });
+    if (result.touched.length > 0) await this.mmqAlerts?.notifyLocations(company, result.touched);
+    return { migratedLines: result.migratedLines, unassignedBinId: result.unassignedBinId };
   }
 
   async remove(id: string, companyId: string, actorId: string) {

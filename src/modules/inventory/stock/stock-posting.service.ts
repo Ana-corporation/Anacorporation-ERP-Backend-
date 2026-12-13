@@ -160,15 +160,18 @@ export class StockPostingService {
     return locked;
   }
 
-  /** Applies signed movements: rejects negative stock, then writes balances, ledger and totals. */
+  /**
+   * Applies signed movements: rejects negative stock, then writes balances, ledger and totals.
+   * Returns the locations whose quantity changed. Callers check MMQ alerts after the transaction commits.
+   */
   async applyMovements(
     tx: Prisma.TransactionClient,
     companyId: bigint,
     actorId: bigint | null,
     movements: StockMovementInput[],
-  ): Promise<void> {
+  ): Promise<StockLocationKey[]> {
     const effective = movements.filter((m) => !m.quantity.isZero());
-    if (effective.length === 0) return;
+    if (effective.length === 0) return [];
 
     const balances = await this.lockBalances(tx, companyId, effective);
     const next = new Map<string, Decimal>();
@@ -224,6 +227,17 @@ export class StockPostingService {
     });
 
     await this.syncItemWarehouseTotals(tx, companyId, actorId, effective);
+
+    const touched = new Map<string, StockLocationKey>();
+    for (const movement of effective) {
+      touched.set(stockKey(movement), {
+        itemId: movement.itemId,
+        branchId: movement.branchId,
+        warehouseId: movement.warehouseId,
+        storageBinId: movement.storageBinId,
+      });
+    }
+    return [...touched.values()];
   }
 
   /** Keeps the Item Master warehouse tab (item_warehouse_stock.qty_on_hand) equal to the bin total. */

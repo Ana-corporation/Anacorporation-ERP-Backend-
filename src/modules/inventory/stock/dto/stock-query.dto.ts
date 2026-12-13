@@ -60,3 +60,31 @@ export const AvailableQtyQuerySchema = z.object({
   path: ['inventoryLocationId'],
 });
 export class AvailableQtyQueryDto extends createZodDto(AvailableQtyQuerySchema) {}
+
+/** null clears the store minimum. Up to 6 decimal places, matching stock quantities. */
+const minimumQuantityValue = z.preprocess((value) => {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  }
+  return value;
+}, z.union([
+  z.null(),
+  z.string().regex(/^\d+(\.\d{1,6})?$/, 'Minimum quantity must be zero or greater, with at most 6 decimal places'),
+]));
+
+export const UpdateMinimumQuantitySchema = z
+  .object({
+    itemId: bigintIdSchema,
+    inventoryLocationId: bigintIdSchema.optional(),
+    warehouseId: bigintIdSchema.optional(),
+    minimumQuantity: minimumQuantityValue,
+  })
+  .refine((q) => Boolean(q.inventoryLocationId || q.warehouseId), {
+    message: 'inventoryLocationId or warehouseId is required',
+    path: ['inventoryLocationId'],
+  });
+
+export class UpdateMinimumQuantityDto extends createZodDto(UpdateMinimumQuantitySchema) {}

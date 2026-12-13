@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { Prisma, UserAuditAction } from '@prisma/client';
 import { AuditService } from '@/infrastructure/audit/audit.service';
 import { StorageService } from '@/infrastructure/storage/storage.service';
@@ -36,6 +36,7 @@ import {
 } from './dto/item.dto';
 import { formatItemCode, parseItemAutoSequence } from './item-code.util';
 import { ITEM_STAGE_ERROR_CODES, ItemStagePlan, createStageItems } from './item-stages';
+import { MmqAlertService } from '@/modules/inventory/stock/mmq-alert.service';
 import { ItemsRepository } from './items.repository';
 
 export const ITEM_ERROR_CODES = {
@@ -88,6 +89,7 @@ export class ItemsService {
     private readonly customFieldsValuesService: CustomFieldsValuesService,
     private readonly partNumberGenerator: PartNumberGeneratorService,
     private readonly formConfigurationService: FormConfigurationService,
+    @Optional() private readonly mmqAlerts?: MmqAlertService,
   ) {}
 
   /**
@@ -366,6 +368,7 @@ export class ItemsService {
       companyId: settings.companyId,
       itemCodeMode: settings.itemCodeMode,
       itemCodePrefix: settings.itemCodePrefix,
+      mmqAlertBufferPercent: settings.mmqAlertBufferPercent,
       numberSeriesActive: await this.isNumberSeriesActive(companyId),
       updatedAt: settings.updatedAt,
     });
@@ -378,7 +381,7 @@ export class ItemsService {
 
   async updateItemSettings(
     companyId: string,
-    dto: { itemCodeMode: 'AUTO' | 'MANUAL'; itemCodePrefix?: string },
+    dto: { itemCodeMode: 'AUTO' | 'MANUAL'; itemCodePrefix?: string; mmqAlertBufferPercent?: number },
     actorId: string,
   ) {
     const settings = await this.repository.updateItemSettings(companyId, dto, actorId);
@@ -394,6 +397,7 @@ export class ItemsService {
       companyId: settings.companyId,
       itemCodeMode: settings.itemCodeMode,
       itemCodePrefix: settings.itemCodePrefix,
+      mmqAlertBufferPercent: settings.mmqAlertBufferPercent,
       numberSeriesActive: await this.isNumberSeriesActive(companyId),
       updatedAt: settings.updatedAt,
     });
@@ -620,6 +624,9 @@ export class ItemsService {
     );
 
     const row = await this.repository.upsertWarehouseStock(companyId, id, dto, actorId);
+    if (dto.minimumQty !== undefined) {
+      await this.mmqAlerts?.notifyItemWarehouse(parseBigIntId(companyId), parseBigIntId(id), parseBigIntId(dto.warehouseId));
+    }
 
     await this.auditService.log({
       companyId,

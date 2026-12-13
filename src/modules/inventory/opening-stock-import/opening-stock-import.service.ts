@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import {
   OpeningStockImportMatch,
   OpeningStockImportStatus,
@@ -15,6 +15,8 @@ import { AuditService } from '@/infrastructure/audit/audit.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { ImportSessionService } from '@/modules/imports/import-session.service';
 import { InventoryDocumentsService } from '@/modules/inventory/stock/inventory-documents.service';
+import { MmqAlertService } from '@/modules/inventory/stock/mmq-alert.service';
+import { StockLocationKey } from '@/modules/inventory/stock/stock-posting.service';
 import {
   OpeningImportApproveDto,
   OpeningImportExcludeDto,
@@ -111,6 +113,7 @@ export class OpeningStockImportService {
     private readonly importSession: ImportSessionService,
     private readonly inventoryDocuments: InventoryDocumentsService,
     private readonly auditService: AuditService,
+    @Optional() private readonly mmqAlerts?: MmqAlertService,
   ) {}
 
   private get db(): Prisma.TransactionClient {
@@ -417,7 +420,7 @@ export class OpeningStockImportService {
     if (before.stockLines === 0) {
       throw new BusinessException('There are no valid rows to post', HttpStatus.BAD_REQUEST, undefined, OPENING_IMPORT_ERROR_CODES.NOT_READY);
     }
-    let result: { documentNumber: string; posted: number; rejected: number };
+    let result: { documentNumber: string; posted: number; rejected: number; touched: StockLocationKey[] };
     try {
       result = await this.prisma.$transaction(
         async (client) => {
@@ -501,7 +504,12 @@ export class OpeningStockImportService {
               updatedAt: new Date(),
             },
           });
-          return { documentNumber: document.documentNumber, posted: rows.length, rejected: rejected.length };
+          return {
+            documentNumber: document.documentNumber,
+            posted: rows.length,
+            rejected: rejected.length,
+            touched: document.touched,
+          };
         },
         { timeout: OPENING_IMPORT_APPROVE_TIMEOUT_MS, maxWait: 30_000 },
       );
@@ -516,6 +524,7 @@ export class OpeningStockImportService {
       throw error;
     }
 
+    await this.mmqAlerts?.notifyLocations(parseBigIntId(companyId), result.touched ?? []);
     await this.auditService.log({
       companyId,
       performedBy: actorId,

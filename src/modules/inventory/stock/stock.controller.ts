@@ -1,18 +1,40 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermissions } from '@/common/decorators/auth.decorators';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { ForbiddenException } from '@/common/exceptions/business.exception';
 import { AuthenticatedUser } from '@/common/interfaces/auth.interface';
 import { assertCompanyAccess } from '@/common/utils/company-access.util';
-import { AvailableQtyQueryDto, CurrentStockQueryDto, StockLedgerQueryDto } from './dto/stock-query.dto';
+import { checkPermissionCode } from '@/common/utils/permission-check.util';
+import {
+  AvailableQtyQueryDto,
+  CurrentStockQueryDto,
+  StockLedgerQueryDto,
+  UpdateMinimumQuantityDto,
+} from './dto/stock-query.dto';
 import { StockQueryService } from './stock-query.service';
 
-/** Read-only by design: stock changes only through posted inventory documents. */
+/** On-hand quantity changes only through posted documents. Minimum quantity is editable per store. */
 @ApiTags('Inventory — Stock')
 @ApiBearerAuth()
 @Controller('companies/:companyId/inventory/stock')
 export class StockController {
   constructor(private readonly stockQueryService: StockQueryService) {}
+
+  @Patch('minimum-quantity')
+  @ApiOperation({ summary: 'Set or clear the minimum quantity for one material in a store' })
+  updateMinimumQuantity(
+    @Param('companyId') companyId: string,
+    @Body() dto: UpdateMinimumQuantityDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    assertCompanyAccess(companyId, user);
+    const required = dto.minimumQuantity == null ? 'mmq:delete' : 'mmq:edit';
+    if (!checkPermissionCode(user, required)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    return this.stockQueryService.updateMinimumQuantity(companyId, user.sub, dto);
+  }
 
   @Get()
   @RequirePermissions('inventory_stock:view')

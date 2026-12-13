@@ -35,6 +35,9 @@ const PERMISSION_CODE_ALIASES: Record<string, string[]> = {
   'subscription_modules:delete': ['modules:edit', 'modules:delete'],
   'plan_modules:view': ['plans:view'],
   'plan_modules:manage': ['plans:edit'],
+  // Earlier MMQ grant covered both actions.
+  'mmq:edit': ['mmq:manage'],
+  'mmq:delete': ['mmq:manage'],
   // Platform Owner company-detail tabs reuse tenant APIs
   'companies:view': ['platform_companies:view'],
   'companies:create': ['platform_companies:edit', 'companies:create'],
