@@ -6,6 +6,7 @@ import {
   StockMovementType,
   UserAuditAction,
 } from '@prisma/client';
+import * as ExcelJS from 'exceljs';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { AuditService } from '@/infrastructure/audit/audit.service';
 import { BusinessException, NotFoundException } from '@/common/exceptions/business.exception';
@@ -115,6 +116,126 @@ export class InventoryDocumentsService {
     );
     if (!doc) throw new NotFoundException(DOCUMENT_LABEL[type]);
     return this.toResponse(doc);
+  }
+
+  /**
+   * Excel snapshot of an Opening Stock document (draft or posted).
+   * Does not change stock. Values = last saved lines on the document.
+   */
+  async exportOpeningStockExcel(
+    companyId: string,
+    id: string,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const type = InventoryDocumentType.OPENING_STOCK;
+    const doc = await this.repository.findDetail(
+      this.prisma,
+      parseBigIntId(companyId, 'companyId'),
+      type,
+      parseBigIntId(id),
+    );
+    if (!doc) throw new NotFoundException(DOCUMENT_LABEL[type]);
+
+    const headers = [
+      'Document Number',
+      'Status',
+      'Document Date',
+      'Line No',
+      'Category Code',
+      'Part Number',
+      'Old Code',
+      'Part Name',
+      'Location Code',
+      'Location Name',
+      'Bin Code',
+      'Bin Name',
+      'Vendor Code',
+      'Count Status',
+      'Qty',
+      'UoM',
+      'Unit Price',
+      'Line Total',
+      'Brand',
+      'Batch / Heat / Lot No.',
+      'Serial No.',
+      'Revision',
+      'Remarks',
+      'Zero Price Confirmed',
+      'Site Code',
+      'Site Name',
+    ] as const;
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Ana ERP';
+    const sheet = workbook.addWorksheet('Opening Stock');
+    sheet.addRow([...headers]);
+    sheet.getRow(1).font = { bold: true };
+    sheet.views = [{ state: 'frozen', ySplit: 1 }];
+
+    const documentDate = toDateOnly(doc.documentDate) ?? '';
+    for (const line of doc.lines) {
+      const displayUom = displayItemMasterUom(line.item, line.uom);
+      const countStatus =
+        (line as { countStatus?: string | null }).countStatus ??
+        (line.quantity == null ? 'NOT_COUNTED' : 'COUNTED');
+      sheet.addRow([
+        doc.documentNumber,
+        doc.status,
+        documentDate,
+        line.lineNo,
+        line.item.itemGroupRef?.categoryCode ?? '',
+        line.item.itemCode,
+        line.item.oldCode ?? '',
+        line.item.description ?? '',
+        line.warehouse.warehouseCode,
+        line.warehouse.name,
+        line.storageBin?.binCode ?? '',
+        line.storageBin?.binName ?? '',
+        line.warehouse.vendor?.vendorCode ?? '',
+        countStatus,
+        line.quantity != null ? line.quantity.toString() : '',
+        displayUom ?? '',
+        line.unitPrice != null ? line.unitPrice.toString() : '',
+        line.lineTotal != null ? line.lineTotal.toFixed(2) : '',
+        line.brand ?? '',
+        line.batchNo ?? '',
+        line.serialNo ?? '',
+        line.revision ?? '',
+        line.remarks ?? '',
+        line.zeroPriceConfirmed ? 'Y' : '',
+        line.branch?.branchCode ?? '',
+        line.branch?.name ?? '',
+      ]);
+    }
+
+    headers.forEach((_, i) => {
+      const col = sheet.getColumn(i + 1);
+      col.width = i === 7 || i === 9 ? 28 : 16;
+    });
+
+    const meta = workbook.addWorksheet('Document');
+    meta.addRow(['Field', 'Value']);
+    meta.getRow(1).font = { bold: true };
+    meta.addRow(['Document Number', doc.documentNumber]);
+    meta.addRow(['Status', doc.status]);
+    meta.addRow(['Document Date', documentDate]);
+    meta.addRow(['Total Lines', doc.lines.length]);
+    meta.addRow(['Total Quantity', doc.totalQuantity?.toString() ?? '']);
+    meta.addRow(['Total Value', doc.totalValue?.toFixed(2) ?? '']);
+    meta.addRow(['Remarks', doc.remarks ?? '']);
+    meta.addRow(['Exported At (UTC)', new Date().toISOString()]);
+    meta.addRow([
+      'Note',
+      'Snapshot of last saved draft/posted lines. Unsaved screen edits are not included. Export does not post stock.',
+    ]);
+    meta.getColumn(1).width = 22;
+    meta.getColumn(2).width = 80;
+
+    const safeNumber = doc.documentNumber.replace(/[^\w.-]+/g, '_');
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    return {
+      buffer,
+      fileName: `opening-stock-${safeNumber}-${doc.status.toLowerCase()}.xlsx`,
+    };
   }
 
   async create(type: InventoryDocumentType, companyId: string, dto: InventoryDocumentInput, actorId: string) {
@@ -762,6 +883,7 @@ export class InventoryDocumentsService {
         lineNo: line.lineNo,
         itemId: line.itemId,
         partNumber: line.item.itemCode,
+        oldCode: line.item.oldCode ?? null,
         partName: line.item.description,
         uom: displayUom,
         siteId: line.branchId,
