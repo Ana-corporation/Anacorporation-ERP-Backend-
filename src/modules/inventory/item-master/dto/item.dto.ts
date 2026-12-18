@@ -89,6 +89,15 @@ const itemBaseShape = {
   stockToBe: optionalText(80),
   stockDioDays: optionalInt,
   contractItemsFor: optionalText(120),
+  hsnCode: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .regex(/^(\d{4}|\d{6}|\d{8})$/, 'HSN code must be 4, 6 or 8 digits')
+      .optional(),
+  ),
+  hsnDescription: optionalText(2000),
 
   preferredVendorId: z.preprocess(
     emptyToUndefined,
@@ -194,6 +203,8 @@ export const UpdateItemSettingsSchema = z.object({
     .max(10)
     .regex(/^[A-Za-z0-9]+$/, 'itemCodePrefix must be alphanumeric')
     .optional(),
+  /** Percent added to minimum quantity for the low-stock email. Omitted leaves the saved value. */
+  mmqAlertBufferPercent: z.number().min(0).max(100).optional(),
 });
 
 export const ItemListQuerySchema = ListQuerySchema.extend({

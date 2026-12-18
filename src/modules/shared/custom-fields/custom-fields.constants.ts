@@ -328,6 +328,8 @@ export const ITEM_RESERVED_CORE_KEYS = [
   'stockToBe',
   'stockDioDays',
   'contractItemsFor',
+  'hsnCode',
+  'hsnDescription',
   'preferredVendorId',
   'valuationMethod',
   'itemCost',

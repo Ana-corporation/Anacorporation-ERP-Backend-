@@ -117,6 +117,7 @@ export const ITEM_BUILT_IN_FIELDS: BuiltInFieldDefinition[] = [
   core('coreActivity', 'Core activity', 'classification', 'coreActivity', 'text', 320),
   core('majorGroup', 'Major group', 'classification', 'majorGroup', 'text', 330),
   core('brandName', 'Brand name', 'classification', 'brandName', 'text', 340),
+  core('hsnCode', 'HSN code', 'classification', 'hsnCode', 'text', 345),
   core('contractItemsFor', 'Contract items for', 'classification', 'contractItemsFor', 'text', 350),
   core('netWeightKg', 'Net weight (kg)', 'classification', 'netWeightKg', 'number', 360),
   core('grossWeightKg', 'Gross weight (kg)', 'classification', 'grossWeightKg', 'number', 370),

@@ -36,7 +36,7 @@ const ITEMS_LIST_FILTER: ListFilterOptions = {
     isPurchaseItem: 'isPurchaseItem',
   },
   dateRange: { field: 'createdAt' },
-  searchFields: ['itemCode', 'description', 'oldCode', 'barcode', 'brandName'],
+  searchFields: ['itemCode', 'description', 'oldCode', 'barcode', 'brandName', 'hsnCode'],
   sortFields: ['itemCode', 'description', 'status', 'createdAt'],
   defaultSortField: 'createdAt',
   tieBreaker: 'itemId',
@@ -316,16 +316,19 @@ export class ItemsRepository {
 
   updateItemSettings(
     companyId: string,
-    data: { itemCodeMode: 'AUTO' | 'MANUAL'; itemCodePrefix?: string },
+    data: { itemCodeMode: 'AUTO' | 'MANUAL'; itemCodePrefix?: string; mmqAlertBufferPercent?: number },
     actorId?: string,
   ) {
     const cid = parseBigIntId(companyId);
+    const buffer =
+      data.mmqAlertBufferPercent !== undefined ? new Prisma.Decimal(data.mmqAlertBufferPercent) : undefined;
     return this.prisma.companyItemSettings.upsert({
       where: { companyId: cid },
       create: {
         companyId: cid,
         itemCodeMode: data.itemCodeMode,
         itemCodePrefix: (data.itemCodePrefix ?? 'ITM').toUpperCase(),
+        ...(buffer !== undefined ? { mmqAlertBufferPercent: buffer } : {}),
         createdBy: actorId ? parseBigIntId(actorId) : undefined,
       },
       update: {
@@ -333,6 +336,7 @@ export class ItemsRepository {
         ...(data.itemCodePrefix !== undefined
           ? { itemCodePrefix: data.itemCodePrefix.toUpperCase() }
           : {}),
+        ...(buffer !== undefined ? { mmqAlertBufferPercent: buffer } : {}),
         updatedBy: actorId ? parseBigIntId(actorId) : undefined,
         updatedAt: new Date(),
       },
@@ -456,6 +460,8 @@ export class ItemsRepository {
       stockToBe: dto.stockToBe ?? null,
       stockDioDays: dto.stockDioDays ?? null,
       contractItemsFor: dto.contractItemsFor ?? null,
+      hsnCode: dto.hsnCode ?? null,
+      hsnDescription: dto.hsnDescription ?? null,
 
       preferredVendorId: dto.preferredVendorId
         ? parseBigIntId(dto.preferredVendorId, 'preferredVendorId')
@@ -538,6 +544,11 @@ export class ItemsRepository {
           ...set(dto.stockToBe, { stockToBe: dto.stockToBe }),
           ...set(dto.stockDioDays, { stockDioDays: dto.stockDioDays }),
           ...set(dto.contractItemsFor, { contractItemsFor: dto.contractItemsFor }),
+          // A manually typed code has no master description; drop the old one with it.
+          ...set(dto.hsnCode, {
+            hsnCode: dto.hsnCode,
+            hsnDescription: dto.hsnDescription ?? null,
+          }),
 
           ...set(dto.preferredVendorId, {
             preferredVendorId: dto.preferredVendorId
