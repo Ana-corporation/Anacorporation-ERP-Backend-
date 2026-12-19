@@ -36,7 +36,7 @@ const ITEMS_LIST_FILTER: ListFilterOptions = {
     isPurchaseItem: 'isPurchaseItem',
   },
   dateRange: { field: 'createdAt' },
-  searchFields: ['itemCode', 'description', 'oldCode', 'barcode', 'brandName'],
+  searchFields: ['itemCode', 'description', 'oldCode', 'barcode', 'brandName', 'hsnCode'],
   sortFields: ['itemCode', 'description', 'status', 'createdAt'],
   defaultSortField: 'createdAt',
   tieBreaker: 'itemId',
@@ -460,6 +460,8 @@ export class ItemsRepository {
       stockToBe: dto.stockToBe ?? null,
       stockDioDays: dto.stockDioDays ?? null,
       contractItemsFor: dto.contractItemsFor ?? null,
+      hsnCode: dto.hsnCode ?? null,
+      hsnDescription: dto.hsnDescription ?? null,
 
       preferredVendorId: dto.preferredVendorId
         ? parseBigIntId(dto.preferredVendorId, 'preferredVendorId')
@@ -542,6 +544,11 @@ export class ItemsRepository {
           ...set(dto.stockToBe, { stockToBe: dto.stockToBe }),
           ...set(dto.stockDioDays, { stockDioDays: dto.stockDioDays }),
           ...set(dto.contractItemsFor, { contractItemsFor: dto.contractItemsFor }),
+          // A manually typed code has no master description; drop the old one with it.
+          ...set(dto.hsnCode, {
+            hsnCode: dto.hsnCode,
+            hsnDescription: dto.hsnDescription ?? null,
+          }),
 
           ...set(dto.preferredVendorId, {
             preferredVendorId: dto.preferredVendorId

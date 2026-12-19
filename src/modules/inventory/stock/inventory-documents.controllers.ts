@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InventoryDocumentType } from '@prisma/client';
+import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { ITEM_ATTACHMENT_MAX_BYTES } from '@/modules/inventory/item-master/item-attachments.constants';
 import { RequirePermissions } from '@/common/decorators/auth.decorators';
@@ -91,6 +92,28 @@ export class OpeningStockController {
   ) {
     assertCompanyAccess(companyId, user);
     return this.service.list(this.type, companyId, query);
+  }
+
+  @Get(':id/export')
+  @RequirePermissions('opening_stock:view')
+  @ApiOperation({
+    summary:
+      'Download Opening Stock lines as Excel (draft or posted). Snapshot of last save; does not post stock.',
+  })
+  async exportExcel(
+    @Param('companyId') companyId: string,
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res() res: Response,
+  ) {
+    assertCompanyAccess(companyId, user);
+    const { buffer, fileName } = await this.service.exportOpeningStockExcel(companyId, id);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
   }
 
   @Get(':id')

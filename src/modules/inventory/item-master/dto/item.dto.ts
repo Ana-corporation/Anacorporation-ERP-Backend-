@@ -89,6 +89,15 @@ const itemBaseShape = {
   stockToBe: optionalText(80),
   stockDioDays: optionalInt,
   contractItemsFor: optionalText(120),
+  hsnCode: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .regex(/^(\d{4}|\d{6}|\d{8})$/, 'HSN code must be 4, 6 or 8 digits')
+      .optional(),
+  ),
+  hsnDescription: optionalText(2000),
 
   preferredVendorId: z.preprocess(
     emptyToUndefined,

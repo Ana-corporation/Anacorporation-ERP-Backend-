@@ -43,6 +43,10 @@ model Item {
   stockDioDays     Int?      @map("stock_dio_days")
   contractItemsFor String?   @map("contract_items_for") @db.VarChar(120)
 
+  // GST HSN (goods) code, 4/6/8 digits; description is the GST portal master text
+  hsnCode        String? @map("hsn_code") @db.VarChar(8)
+  hsnDescription String? @map("hsn_description") @db.Text
+
   // Store (part-number series segment); set once, never changed after
   storeCategoryId BigInt? @map("store_category_id")
   // Masters (optional; itemGroup / inventory.uomName text stay for companies not using them)
@@ -104,6 +108,7 @@ model Item {
   @@index([companyId, status])
   @@index([companyId, itemGroup])
   @@index([companyId, brandName])
+  @@index([companyId, hsnCode])
   @@index([companyId, storeCategoryId])
   @@index([companyId, itemGroupId])
   @@index([inventoryUomId])

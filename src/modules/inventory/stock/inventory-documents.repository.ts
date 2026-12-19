@@ -23,6 +23,7 @@ export const documentDetailInclude = {
         select: {
           itemId: true,
           itemCode: true,
+          oldCode: true,
           description: true,
           manageBy: true,
           inventoryJson: true,

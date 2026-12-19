@@ -107,7 +107,7 @@ export class GstinService {
     };
   }
 
-  private async assertCompanyEnabled(companyId: string) {
+  async assertCompanyEnabled(companyId: string) {
     const company = await this.prisma.company.findFirst({
       where: { companyId: parseBigIntId(companyId), deletedAt: null },
       select: { companyId: true, companyCode: true, name: true },

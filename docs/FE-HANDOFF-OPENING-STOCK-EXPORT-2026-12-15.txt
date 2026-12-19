@@ -1,0 +1,50 @@
+================================================================================
+OPENING STOCK — EXCEL EXPORT (draft or posted)
+Date: 2026-12-15
+Repo: c:\ERP-Backend (live on DEV after restart)
+================================================================================
+
+
+API
+--------------------------------------------------------------------------------
+  GET /companies/{companyId}/inventory/opening-stock/{id}/export
+  Permission: opening_stock:view
+  Response: .xlsx file download
+    Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    Content-Disposition: attachment; filename="opening-stock-OS-xxxxxx-draft.xlsx"
+
+  Works for DRAFT and POSTED. Does NOT post stock.
+  Values = last saved document lines (unsaved UI edits are not included).
+
+
+SHEETS
+--------------------------------------------------------------------------------
+  1) Opening Stock — one row per line with:
+       Document Number, Status, Document Date, Line No,
+       Category Code, Part Number, Old Code, Part Name,
+       Location Code, Location Name, Bin Code, Bin Name, Vendor Code,
+       Count Status, Qty, UoM, Unit Price, Line Total,
+       Brand, Batch / Heat / Lot No., Serial No., Revision, Remarks,
+       Zero Price Confirmed, Site Code, Site Name
+
+  2) Document — header summary + export timestamp
+
+
+FE
+--------------------------------------------------------------------------------
+  [ ] On Opening Stock detail (draft or posted): "Export Excel" button
+  [ ] Call the export URL with auth (blob download / window with token)
+  [ ] Remind user: Save draft before export if they have unsaved counts
+
+
+HOW TO TEST
+--------------------------------------------------------------------------------
+  1. Open Electrical Opening Stock draft on DEV/LIVE (after deploy).
+  2. Save if needed.
+  3. GET …/opening-stock/{id}/export → Excel opens with all lines and values.
+  4. Confirm stock balances unchanged (still draft).
+
+
+================================================================================
+END
+================================================================================
