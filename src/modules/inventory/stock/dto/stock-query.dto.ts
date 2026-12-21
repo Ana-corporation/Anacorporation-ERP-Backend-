@@ -88,3 +88,35 @@ export const UpdateMinimumQuantitySchema = z
   });
 
 export class UpdateMinimumQuantityDto extends createZodDto(UpdateMinimumQuantitySchema) {}
+
+export const UpdateAlertBufferSchema = z
+  .object({
+    itemId: bigintIdSchema,
+    inventoryLocationId: bigintIdSchema.optional(),
+    warehouseId: bigintIdSchema.optional(),
+    alertBufferPercent: z.coerce
+      .number()
+      .min(0, 'Alert buffer must be between 0 and 100')
+      .max(100, 'Alert buffer must be between 0 and 100')
+      .refine(
+        (value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8,
+        'Alert buffer can have at most 2 decimal places',
+      ),
+  })
+  .refine((q) => Boolean(q.inventoryLocationId || q.warehouseId), {
+    message: 'inventoryLocationId or warehouseId is required',
+    path: ['inventoryLocationId'],
+  });
+
+export class UpdateAlertBufferDto extends createZodDto(UpdateAlertBufferSchema) {}
+
+export const UpdateDailyStockAlertScheduleSchema = z.object({
+  triggerTime: z
+    .string()
+    .trim()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Trigger time must be in 24-hour HH:mm format'),
+  timezone: z.string().trim().min(1).max(64).optional(),
+  enabled: z.boolean().optional(),
+});
+
+export class UpdateDailyStockAlertScheduleDto extends createZodDto(UpdateDailyStockAlertScheduleSchema) {}

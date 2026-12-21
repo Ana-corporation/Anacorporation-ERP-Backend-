@@ -7,6 +7,7 @@ import { buildLowStockAlertEmail } from './mmq-alert.template';
 import {
   SUPPLY_CHAIN_EDIT_PERMISSION_CODES,
   clampBufferPercent,
+  resolveBufferPercent,
   formatAlertQty,
   isAtOrBelowMmqAlert,
   mmqAlertBreakdown,
@@ -65,13 +66,15 @@ export class MmqAlertService {
     if (unique.size === 0) return;
 
     try {
-      const bufferPercent = await this.bufferPercent(companyId);
+      const companyBuffer = await this.bufferPercent(companyId);
       const rows = await this.loadBalances(companyId, [...unique.values()]);
-      const minimums = await this.loadMinimums(companyId, rows);
+      const places = await this.loadPlaceSettings(companyId, rows);
       let recipients: string[] | null = null;
       for (const row of rows) {
         try {
-          const minimum = minimums.get(`${row.itemId}:${row.warehouseId}`) ?? null;
+          const place = places.get(`${row.itemId}:${row.warehouseId}`);
+          const minimum = place?.minimumQty ?? null;
+          const bufferPercent = resolveBufferPercent(place?.mmqAlertBufferPercent, companyBuffer);
           await this.evaluate(companyId, row, minimum, bufferPercent, async () => {
             recipients ??= await this.findRecipientEmails(companyId);
             return recipients;
@@ -85,6 +88,31 @@ export class MmqAlertService {
     } catch (error) {
       this.logger.error(`MMQ alert check failed for company ${companyId}: ${this.errorText(error)}`);
     }
+  }
+
+  /** Re-check bins that have a minimum, plus any alert that is still open. */
+  async notifyCompany(companyId: bigint): Promise<void> {
+    const [minimums, openAlerts] = await Promise.all([
+      this.prisma.itemWarehouseStock.findMany({
+        where: { companyId, minimumQty: { gt: 0 } },
+        select: { itemId: true, warehouseId: true },
+      }),
+      this.prisma.mmqStockAlert.findMany({
+        where: { companyId, status: 'OPEN' },
+        select: { itemId: true, warehouseId: true, storageBinId: true },
+      }),
+    ]);
+    const places = new Map<string, { itemId: bigint; warehouseId: bigint }>();
+    for (const row of minimums) places.set(`${row.itemId}:${row.warehouseId}`, row);
+    for (const row of openAlerts) {
+      places.set(`${row.itemId}:${row.warehouseId}`, { itemId: row.itemId, warehouseId: row.warehouseId });
+    }
+    if (places.size === 0) return;
+    const rows = await this.prisma.stockBalance.findMany({
+      where: { companyId, OR: [...places.values()] },
+      select: { itemId: true, branchId: true, warehouseId: true, storageBinId: true },
+    });
+    await this.notifyLocations(companyId, rows);
   }
 
   /** Re-check every bin of one material in a store after its minimum quantity changes. */
@@ -116,7 +144,7 @@ export class MmqAlertService {
     if (claim.action !== 'notify' || !breakdown || !minimum) return false;
 
     const emails = await recipients();
-    const content = this.emailContent(row, current, minimum, breakdown, bufferPercent);
+    const content = this.emailContent(row, current, minimum, breakdown);
     const message = buildLowStockAlertEmail(content);
     if (emails.length === 0) {
       await this.recordDispatch(claim.alertId, companyId, '', message.subject, 'FAILED', 1, 'No eligible recipients');
@@ -305,20 +333,25 @@ export class MmqAlertService {
     return rows;
   }
 
-  private async loadMinimums(companyId: bigint, rows: BalanceRow[]) {
+  private async loadPlaceSettings(companyId: bigint, rows: BalanceRow[]) {
     const places = new Map<string, { itemId: bigint; warehouseId: bigint }>();
     for (const row of rows) places.set(`${row.itemId}:${row.warehouseId}`, { itemId: row.itemId, warehouseId: row.warehouseId });
-    const minimums = new Map<string, Prisma.Decimal | null>();
+    const settings = new Map<string, { minimumQty: Prisma.Decimal | null; mmqAlertBufferPercent: Prisma.Decimal | null }>();
     const list = [...places.values()];
     for (let i = 0; i < list.length; i += LOAD_CHUNK) {
       const part = list.slice(i, i + LOAD_CHUNK);
       const found = await this.prisma.itemWarehouseStock.findMany({
         where: { companyId, OR: part },
-        select: { itemId: true, warehouseId: true, minimumQty: true },
+        select: { itemId: true, warehouseId: true, minimumQty: true, mmqAlertBufferPercent: true },
       });
-      for (const row of found) minimums.set(`${row.itemId}:${row.warehouseId}`, row.minimumQty);
+      for (const row of found) {
+        settings.set(`${row.itemId}:${row.warehouseId}`, {
+          minimumQty: row.minimumQty,
+          mmqAlertBufferPercent: row.mmqAlertBufferPercent,
+        });
+      }
     }
-    return minimums;
+    return settings;
   }
 
   private async findRecipientEmails(companyId: bigint): Promise<string[]> {
@@ -383,8 +416,7 @@ export class MmqAlertService {
     row: BalanceRow,
     current: Prisma.Decimal,
     minimum: Prisma.Decimal,
-    breakdown: { bufferAmount: Prisma.Decimal; raw: Prisma.Decimal; threshold: Prisma.Decimal },
-    bufferPercent: number,
+    breakdown: { threshold: Prisma.Decimal },
   ) {
     const site = row.warehouse.branch?.name?.trim() || row.warehouse.name;
     const bin = row.storageBin?.binCode?.trim() || row.storageBin?.binName?.trim() || '—';
@@ -397,9 +429,6 @@ export class MmqAlertService {
       currentQuantity: formatAlertQty(current),
       minimumQuantity: formatAlertQty(minimum),
       alertThreshold: formatAlertQty(breakdown.threshold),
-      bufferPercent,
-      bufferAmount: formatAlertQty(breakdown.bufferAmount),
-      rawSum: formatAlertQty(breakdown.raw),
       uom: itemInventoryUom(row.item.inventoryJson) || 'Units',
     };
   }

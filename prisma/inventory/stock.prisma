@@ -109,3 +109,43 @@ model MmqStockAlertDispatch {
   @@index([companyId, mmqStockAlertId])
   @@map("mmq_stock_alert_dispatches")
 }
+
+/// Per-user daily morning stock alert trigger time. Authorized users can edit their own schedule.
+model DailyStockAlertSchedule {
+  id          BigInt   @id @default(autoincrement())
+  companyId   BigInt   @map("company_id")
+  userId      BigInt   @map("user_id")
+  /// 24-hour HH:mm trigger time in the configured timezone (default 08:00).
+  triggerTime String   @default("08:00") @map("trigger_time") @db.VarChar(5)
+  timezone    String   @default("Asia/Kolkata") @db.VarChar(64)
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, userId])
+  @@index([companyId, enabled])
+  @@map("daily_stock_alert_schedules")
+}
+
+/// Delivery log and deduplication lock for daily consolidated stock alert emails (one per user per day).
+model DailyStockAlertDispatch {
+  id           BigInt    @id @default(autoincrement())
+  companyId    BigInt    @map("company_id")
+  userId       BigInt    @map("user_id")
+  /// YYYY-MM-DD in the recipient's configured timezone.
+  reportDate   String    @map("report_date") @db.VarChar(10)
+  triggerTime  String    @map("trigger_time") @db.VarChar(5)
+  toEmail      String    @map("to_email") @db.VarChar(255)
+  subject      String    @db.VarChar(500)
+  /// CLAIMED | SENT | FAILED | STUB
+  status       String    @db.VarChar(20)
+  attemptCount Int       @default(1) @map("attempt_count")
+  errorText    String?   @map("error_text") @db.VarChar(500)
+  sentAt       DateTime? @map("sent_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([companyId, userId, reportDate])
+  @@index([companyId, reportDate])
+  @@map("daily_stock_alert_dispatches")
+}

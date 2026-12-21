@@ -129,6 +129,8 @@ model ItemWarehouseStock {
   requiredQty Decimal? @map("required_qty") @db.Decimal(18, 6)
   /// Minimum on-hand for this material in this store. Current Stock edits this; stock posting does not.
   minimumQty  Decimal? @map("minimum_qty") @db.Decimal(18, 6)
+  /// Alert buffer for this material in this store. Null uses the company default.
+  mmqAlertBufferPercent Decimal? @map("mmq_alert_buffer_percent") @db.Decimal(5, 2)
   maximumQty  Decimal? @map("maximum_qty") @db.Decimal(18, 6)
 
   firstBinLocation   String? @map("first_bin_location") @db.VarChar(80)

@@ -6,6 +6,7 @@ import {
   mmqAlertDecision,
   mmqAlertThreshold,
   receivesMmqStockAlert,
+  resolveBufferPercent,
 } from './mmq-alert.util';
 import { buildLowStockAlertEmail } from './mmq-alert.template';
 
@@ -31,6 +32,19 @@ describe('MMQ alert threshold', () => {
   it('rounds 10 + 25% up from 12.5 to 13', () => {
     expect(mmqAlertThreshold(minimum, 25).toString()).toBe('13');
     expect(formatAlertQty(mmqAlertThreshold(minimum, 25))).toBe('13');
+  });
+
+  it('uses the saved buffer instead of a fixed 25%', () => {
+    expect(mmqAlertThreshold(minimum, 0).toString()).toBe('10');
+    expect(mmqAlertThreshold(minimum, 10).toString()).toBe('11');
+    expect(isAtOrBelowMmqAlert(q(11), minimum, 10)).toBe(true);
+    expect(isAtOrBelowMmqAlert(q(12), minimum, 10)).toBe(false);
+  });
+
+  it('uses the store buffer when one is saved, otherwise the company default', () => {
+    expect(resolveBufferPercent(10, 25)).toBe(10);
+    expect(resolveBufferPercent(null, 15)).toBe(15);
+    expect(resolveBufferPercent(undefined, null)).toBe(25);
   });
 
   it('does not alert when minimum is missing or zero', () => {
@@ -76,18 +90,17 @@ describe('low stock email', () => {
       currentQuantity: '13',
       minimumQuantity: '10',
       alertThreshold: '13',
-      bufferPercent: 25,
-      bufferAmount: '2.5',
-      rawSum: '12.5',
       uom: 'Nos',
     });
     expect(mail.subject).toBe('⚠️ Low Stock Alert | ANACAX00001 | Cable <red> | Chennai');
     expect(mail.html).toContain('ANACAX00001');
     expect(mail.html).toContain('Cable &lt;red&gt;');
     expect(mail.html).not.toContain('ELEC-1001');
-    expect(mail.html).toContain('10 + 2.5 = 12.5');
-    expect(mail.html).toContain('Rounded up to 13 Nos.');
+    expect(mail.html).not.toContain('10 + 2.5 = 12.5');
+    expect(mail.html).not.toContain('Alert Configuration');
+    expect(mail.html).toContain('>13<');
     expect(mail.html).toContain('A1-01');
-    expect(mail.text).toContain('Alert Buffer: 25%');
+    expect(mail.text).toContain('Alert Threshold: 13 Nos');
+    expect(mail.text).not.toContain('Calculation:');
   });
 });

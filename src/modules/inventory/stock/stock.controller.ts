@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermissions } from '@/common/decorators/auth.decorators';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
@@ -10,8 +10,11 @@ import {
   AvailableQtyQueryDto,
   CurrentStockQueryDto,
   StockLedgerQueryDto,
+  UpdateAlertBufferDto,
+  UpdateDailyStockAlertScheduleDto,
   UpdateMinimumQuantityDto,
 } from './dto/stock-query.dto';
+import { DailyStockAlertService } from './daily-stock-alert.service';
 import { StockQueryService } from './stock-query.service';
 
 /** On-hand quantity changes only through posted documents. Minimum quantity is editable per store. */
@@ -19,7 +22,10 @@ import { StockQueryService } from './stock-query.service';
 @ApiBearerAuth()
 @Controller('companies/:companyId/inventory/stock')
 export class StockController {
-  constructor(private readonly stockQueryService: StockQueryService) {}
+  constructor(
+    private readonly stockQueryService: StockQueryService,
+    private readonly dailyStockAlertService: DailyStockAlertService,
+  ) {}
 
   @Patch('minimum-quantity')
   @ApiOperation({ summary: 'Set or clear the minimum quantity for one material in a store' })
@@ -34,6 +40,20 @@ export class StockController {
       throw new ForbiddenException('Insufficient permissions');
     }
     return this.stockQueryService.updateMinimumQuantity(companyId, user.sub, dto);
+  }
+
+  @Patch('alert-buffer')
+  @ApiOperation({ summary: 'Set the low-stock alert buffer for one material in a store' })
+  updateAlertBuffer(
+    @Param('companyId') companyId: string,
+    @Body() dto: UpdateAlertBufferDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    assertCompanyAccess(companyId, user);
+    if (!checkPermissionCode(user, 'mmq:edit')) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    return this.stockQueryService.updateAlertBuffer(companyId, user.sub, dto);
   }
 
   @Get()
@@ -70,5 +90,39 @@ export class StockController {
   ) {
     assertCompanyAccess(companyId, user);
     return this.stockQueryService.ledger(companyId, user.sub, query);
+  }
+
+  @Get('daily-alert/preview')
+  @RequirePermissions('inventory_stock:view')
+  @ApiOperation({ summary: "Preview today's consolidated daily stock alert email and user trigger time" })
+  dailyAlertPreview(
+    @Param('companyId') companyId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    assertCompanyAccess(companyId, user);
+    return this.dailyStockAlertService.getUserEmailPreview(companyId, user.sub);
+  }
+
+  @Patch('daily-alert/schedule')
+  @RequirePermissions('inventory_stock:view')
+  @ApiOperation({ summary: 'Update the current authorized user daily stock alert trigger time' })
+  updateDailyAlertSchedule(
+    @Param('companyId') companyId: string,
+    @Body() dto: UpdateDailyStockAlertScheduleDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    assertCompanyAccess(companyId, user);
+    return this.dailyStockAlertService.updateUserSchedule(companyId, user.sub, dto);
+  }
+
+  @Post('daily-alert/trigger')
+  @RequirePermissions('inventory_stock:view')
+  @ApiOperation({ summary: "Trigger today's consolidated daily stock alert email immediately" })
+  triggerDailyAlertNow(
+    @Param('companyId') companyId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    assertCompanyAccess(companyId, user);
+    return this.dailyStockAlertService.triggerNowForAuthorizedUser(companyId, user.sub);
   }
 }

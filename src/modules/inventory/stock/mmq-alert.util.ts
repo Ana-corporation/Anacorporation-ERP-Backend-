@@ -21,6 +21,15 @@ export function clampBufferPercent(value: Prisma.Decimal | number | string | nul
   return Math.min(100, Math.max(0, percent));
 }
 
+/** Store buffer when set; otherwise the company default. */
+export function resolveBufferPercent(
+  rowValue: Prisma.Decimal | number | string | null | undefined,
+  companyValue: Prisma.Decimal | number | string | null | undefined,
+): number {
+  if (rowValue == null || rowValue === '') return clampBufferPercent(companyValue);
+  return clampBufferPercent(rowValue);
+}
+
 export function formatAlertQty(value: Prisma.Decimal | number | string): string {
   const fixed = new Prisma.Decimal(value).toFixed(6);
   return fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed;

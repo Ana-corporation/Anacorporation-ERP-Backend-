@@ -11,6 +11,8 @@ import { InventoryDocumentsRepository } from './inventory-documents.repository';
 import { InventoryDocumentsService } from './inventory-documents.service';
 import { InventoryLineResolverService } from './inventory-line-resolver.service';
 import { OpeningStockAttachmentsService } from './opening-stock-attachments.service';
+import { DailyStockAlertScheduler } from './daily-stock-alert.scheduler';
+import { DailyStockAlertService } from './daily-stock-alert.service';
 import { StockController } from './stock.controller';
 import { StockPostingModule } from './stock-posting.module';
 import { StockQueryService } from './stock-query.service';
@@ -32,6 +34,8 @@ import { SubcontractorLocationService } from './subcontractor-location.service';
     OpeningStockAttachmentsService,
     SubcontractorLocationService,
     StockQueryService,
+    DailyStockAlertService,
+    DailyStockAlertScheduler,
   ],
   /** Future GRN / production / delivery post stock through StockPostingService. */
   exports: [StockPostingModule, StockQueryService, InventoryDocumentsService, SubcontractorLocationService],

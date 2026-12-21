@@ -385,6 +385,9 @@ export class ItemsService {
     actorId: string,
   ) {
     const settings = await this.repository.updateItemSettings(companyId, dto, actorId);
+    if (dto.mmqAlertBufferPercent !== undefined) {
+      await this.mmqAlerts?.notifyCompany(parseBigIntId(companyId));
+    }
     await this.auditService.log({
       companyId,
       performedBy: actorId,

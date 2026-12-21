@@ -44,7 +44,7 @@ function harness(quantity: string) {
     },
     stockBalance: { findMany: jest.fn(async () => [balance(quantity)]) },
     itemWarehouseStock: {
-      findMany: jest.fn(async () => [{ itemId: 1n, warehouseId: 2n, minimumQty: new Prisma.Decimal(10) }]),
+      findMany: jest.fn(async () => [{ itemId: 1n, warehouseId: 2n, minimumQty: new Prisma.Decimal(10), mmqAlertBufferPercent: null as Prisma.Decimal | null }]),
     },
     user: {
       findMany: jest.fn(async () => [{ email: 'Admin@example.com' }, { email: 'admin@example.com' }, { email: 'buyer@example.com' }]),
@@ -71,6 +71,25 @@ describe('MmqAlertService', () => {
     expect(prisma.user.findMany).not.toHaveBeenCalled();
   });
 
+  it('uses the saved company buffer when deciding to email', async () => {
+    const { service, mail, prisma } = harness('11');
+    prisma.companyItemSettings.findUnique.mockResolvedValue({ mmqAlertBufferPercent: new Prisma.Decimal(10) });
+    await service.notifyLocations(28n, [key]);
+    expect(mail.sendMail).toHaveBeenCalled();
+    const sent = mail.sendMail.mock.calls as unknown as Array<[{ html: string }]>;
+    expect(sent[0][0].html).toContain('11');
+    expect(sent[0][0].html).not.toContain('10 +');
+  });
+
+  it('uses the store buffer instead of the company default', async () => {
+    const { service, mail, prisma } = harness('11');
+    prisma.itemWarehouseStock.findMany.mockResolvedValue([
+      { itemId: 1n, warehouseId: 2n, minimumQty: new Prisma.Decimal(10), mmqAlertBufferPercent: new Prisma.Decimal(10) },
+    ]);
+    await service.notifyLocations(28n, [key]);
+    expect(mail.sendMail).toHaveBeenCalled();
+  });
+
   it('emails admins and supply-chain editors once, then stays quiet until replenished', async () => {
     const { service, mail, prisma, setQuantity, episode } = harness('13');
     await service.notifyLocations(28n, [key]);
@@ -80,7 +99,9 @@ describe('MmqAlertService', () => {
     expect(first.to).toBe('Admin@example.com');
     expect(first.subject).toBe('⚠️ Low Stock Alert | ANACAX00001 | Cable | Chennai');
     expect(first.html).toContain('A1-01');
-    expect(first.html).toContain('10 + 2.5 = 12.5');
+    expect(first.html).not.toContain('10 + 2.5 = 12.5');
+    expect(first.html).not.toContain('Alert Configuration');
+    expect(first.html).toContain('13');
     expect(first.html).not.toContain('ELEC-1001');
     const lookups = prisma.user.findMany.mock.calls as unknown as Array<[{ where: unknown }]>;
     const query = JSON.stringify(lookups[0][0].where, (_key, value) => (typeof value === 'bigint' ? value.toString() : value));

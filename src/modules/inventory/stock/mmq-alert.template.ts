@@ -7,9 +7,6 @@ export type LowStockAlertContent = {
   currentQuantity: string;
   minimumQuantity: string;
   alertThreshold: string;
-  bufferPercent: number;
-  bufferAmount: string;
-  rawSum: string;
   uom: string;
 };
 
@@ -39,9 +36,6 @@ export function buildLowStockAlertEmail(content: LowStockAlertContent): { subjec
   const currentQuantity = esc(content.currentQuantity);
   const minimumQuantity = esc(content.minimumQuantity);
   const alertThreshold = esc(content.alertThreshold);
-  const bufferPercent = esc(String(content.bufferPercent));
-  const bufferAmount = esc(content.bufferAmount);
-  const rawSum = esc(content.rawSum);
   const uom = esc(content.uom);
   const subject = mmqAlertSubject(content.partNumber, content.partName, content.siteName);
   const text = [
@@ -55,8 +49,6 @@ export function buildLowStockAlertEmail(content: LowStockAlertContent): { subjec
     `Current Quantity: ${content.currentQuantity} ${content.uom}`,
     `Minimum Quantity: ${content.minimumQuantity} ${content.uom}`,
     `Alert Threshold: ${content.alertThreshold} ${content.uom}`,
-    `Alert Buffer: ${content.bufferPercent}%`,
-    `Calculation: ${content.minimumQuantity} + ${content.bufferAmount} = ${content.rawSum}, rounded up to ${content.alertThreshold} ${content.uom}.`,
     '',
     'Please verify the available inventory and initiate replenishment.',
   ].join('\n');
@@ -147,16 +139,6 @@ export function buildLowStockAlertEmail(content: LowStockAlertContent): { subjec
                         <div style="font-size:11px; color:#9a3412;">${uom}</div>
                       </td></tr>
                     </table>
-                  </td>
-                </tr>
-              </table>
-              <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px; border:1px solid #e2e8f0; border-radius:7px;">
-                <tr>
-                  <td style="padding:16px;">
-                    <div style="font-size:14px; font-weight:bold; color:#172b4d;">Alert Configuration</div>
-                    <div style="margin-top:10px; font-size:13px; color:#64748b;">Minimum Quantity + ${bufferPercent}% Buffer</div>
-                    <div style="font-size:20px; font-weight:bold; color:#172b4d; margin-top:8px;">${minimumQuantity} + ${bufferAmount} = ${rawSum}</div>
-                    <div style="font-size:12px; color:#64748b; margin-top:5px;">Rounded up to ${alertThreshold} ${uom}.</div>
                   </td>
                 </tr>
               </table>

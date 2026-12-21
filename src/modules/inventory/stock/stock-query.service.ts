@@ -11,11 +11,12 @@ import {
   AvailableQtyQueryDto,
   CurrentStockQueryDto,
   StockLedgerQueryDto,
+  UpdateAlertBufferDto,
   UpdateMinimumQuantityDto,
 } from './dto/stock-query.dto';
 import { itemInventoryUom } from './inventory-line-resolver.service';
 import { MmqAlertService } from './mmq-alert.service';
-import { clampBufferPercent, isAtOrBelowMmqAlert, mmqAlertThreshold } from './mmq-alert.util';
+import { clampBufferPercent, isAtOrBelowMmqAlert, mmqAlertThreshold, resolveBufferPercent } from './mmq-alert.util';
 import { StockPostingService } from './stock-posting.service';
 
 type LedgerRow = {
@@ -171,20 +172,22 @@ export class StockQueryService {
     const minimumRows = places.size
       ? await this.prisma.itemWarehouseStock.findMany({
           where: { companyId: company, OR: [...places.values()] },
-          select: { itemId: true, warehouseId: true, minimumQty: true },
+          select: { itemId: true, warehouseId: true, minimumQty: true, mmqAlertBufferPercent: true },
         })
       : [];
-    const minimumByPlace = new Map(
-      minimumRows.map((row) => [`${row.itemId}:${row.warehouseId}`, row.minimumQty]),
+    const stockByPlace = new Map(
+      minimumRows.map((row) => [`${row.itemId}:${row.warehouseId}`, row]),
     );
     const settings = await this.prisma.companyItemSettings.findUnique({
       where: { companyId: company },
       select: { mmqAlertBufferPercent: true },
     });
-    const alertBufferPercent = clampBufferPercent(settings?.mmqAlertBufferPercent);
+    const companyBufferPercent = clampBufferPercent(settings?.mmqAlertBufferPercent);
 
     const items = rows.map((row) => {
-      const minimum = minimumByPlace.get(`${row.itemId}:${row.warehouseId}`) ?? null;
+      const place = stockByPlace.get(`${row.itemId}:${row.warehouseId}`);
+      const minimum = place?.minimumQty ?? null;
+      const alertBufferPercent = resolveBufferPercent(place?.mmqAlertBufferPercent, companyBufferPercent);
       const item = {
       stockBalanceId: row.stockBalanceId,
       itemId: row.itemId,
@@ -224,7 +227,72 @@ export class StockQueryService {
     }
     return item;
     });
-    return serialize(toPaginatedResult(items, total, page, limit));
+    return serialize({ ...toPaginatedResult(items, total, page, limit), alertBufferPercent: companyBufferPercent });
+  }
+
+  /** Store-wise buffer for one material. Saving it rechecks that material in the store. */
+  async updateAlertBuffer(companyId: string, userId: string, dto: UpdateAlertBufferDto) {
+    const company = parseBigIntId(companyId, 'companyId');
+    const itemId = BigInt(dto.itemId);
+    const warehouseId = BigInt((dto.inventoryLocationId || dto.warehouseId)!);
+    await this.dataAccessPoliciesService.assertWarehouseScope(userId, companyId, warehouseId.toString());
+
+    const balance = await this.prisma.stockBalance.findFirst({
+      where: { companyId: company, itemId, warehouseId },
+      select: { stockBalanceId: true },
+    });
+    if (!balance) throw new NotFoundException('Current stock');
+
+    const existing = await this.prisma.itemWarehouseStock.findUnique({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+      select: { mmqAlertBufferPercent: true, qtyOnHand: true },
+    });
+    let qtyOnHand = existing?.qtyOnHand ?? null;
+    if (!existing) {
+      const totals = await this.prisma.stockBalance.aggregate({
+        where: { companyId: company, itemId, warehouseId },
+        _sum: { quantity: true },
+      });
+      qtyOnHand = totals._sum.quantity ?? new Prisma.Decimal(0);
+    }
+
+    const actor = parseBigIntId(userId);
+    const saved = await this.prisma.itemWarehouseStock.upsert({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+      create: {
+        companyId: company,
+        itemId,
+        warehouseId,
+        qtyOnHand: qtyOnHand ?? new Prisma.Decimal(0),
+        mmqAlertBufferPercent: new Prisma.Decimal(dto.alertBufferPercent),
+        createdBy: actor,
+      },
+      update: {
+        mmqAlertBufferPercent: new Prisma.Decimal(dto.alertBufferPercent),
+        updatedBy: actor,
+        updatedAt: new Date(),
+      },
+    });
+    await this.auditService.log({
+      companyId,
+      performedBy: userId,
+      action: UserAuditAction.update,
+      entityName: 'ItemWarehouseStock',
+      entityId: saved.itemWarehouseStockId.toString(),
+      oldValue: { alertBufferPercent: existing?.mmqAlertBufferPercent?.toString() ?? null },
+      newValue: {
+        itemId: itemId.toString(),
+        inventoryLocationId: warehouseId.toString(),
+        alertBufferPercent: saved.mmqAlertBufferPercent?.toString() ?? null,
+      },
+    });
+    await this.mmqAlerts?.notifyItemWarehouse(company, itemId, warehouseId);
+    return serialize({
+      itemId,
+      inventoryLocationId: warehouseId,
+      warehouseId,
+      alertBufferPercent: saved.mmqAlertBufferPercent,
+    });
   }
 
   /**
