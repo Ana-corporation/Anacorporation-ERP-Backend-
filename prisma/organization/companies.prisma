@@ -110,6 +110,11 @@ model Company {
   machineSettings         MachineSettings?
   bomLines                BomLine[]
   bomStatusHistory        BomStatusHistory[]
+  customerEnquiries CustomerEnquiry[]
+  salesQuotations SalesQuotation[]
+  customerPurchaseOrders CustomerPurchaseOrder[]
+  salesOrders SalesOrder[]
+  salesDocumentHistory SalesDocumentStatusHistory[]
 
   @@map("companies")
 }

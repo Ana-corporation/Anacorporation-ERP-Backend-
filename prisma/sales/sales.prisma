@@ -1,0 +1,405 @@
+/// Customer-to-order workflow: enquiry -> quotation (revisions) -> customer PO -> internal sales order.
+/// Status and type columns are VARCHAR, validated in code (sales.constants.ts) and by CHECK constraints
+/// in the migration. User columns hold users.user_id without a FK, as on customers.
+/// Attachments use file_assets (entity_type + entity_id).
+
+model CustomerEnquiry {
+  enquiryId         BigInt    @id @default(autoincrement()) @map("enquiry_id")
+  companyId         BigInt    @map("company_id")
+  enquiryNo         String    @map("enquiry_no") @db.VarChar(60)
+  enquiryDate       DateTime  @map("enquiry_date") @db.Date
+  /// EMAIL | PHONE | WEBSITE | WALK_IN | OTHER
+  source            String    @default("PHONE") @db.VarChar(20)
+  /// LOW | NORMAL | HIGH | URGENT
+  priority          String    @default("NORMAL") @db.VarChar(20)
+  /// NEW | UNDER_REVIEW | QUOTED | CONVERTED | CLOSED_LOST | CANCELLED
+  status            String    @default("NEW") @db.VarChar(20)
+  /// Null only while the enquiry is a draft (NEW).
+  customerId        BigInt?   @map("customer_id")
+  contactName       String?   @map("contact_name") @db.VarChar(120)
+  contactEmail      String?   @map("contact_email") @db.VarChar(255)
+  contactPhone      String?   @map("contact_phone") @db.VarChar(50)
+  deliveryLocation  String?   @map("delivery_location") @db.VarChar(500)
+  salespersonUserId BigInt    @map("salesperson_user_id")
+  customerNotes     String?   @map("customer_notes") @db.Text
+  /// Never shown on customer-facing output.
+  internalNotes     String?   @map("internal_notes") @db.Text
+  closeReason       String?   @map("close_reason") @db.VarChar(1000)
+  createdBy         BigInt?   @map("created_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedBy         BigInt?   @map("updated_by")
+  updatedAt         DateTime? @map("updated_at")
+  rowVersion        Int       @default(1) @map("row_version")
+
+  company     Company               @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  customer    Customer?             @relation(fields: [customerId], references: [customerId])
+  lines       CustomerEnquiryLine[]
+  quotations  SalesQuotation[]
+  salesOrders SalesOrder[]
+
+  @@unique([companyId, enquiryNo])
+  @@index([companyId, status])
+  @@index([companyId, enquiryDate])
+  @@index([customerId])
+  @@map("customer_enquiries")
+}
+
+model CustomerEnquiryLine {
+  enquiryLineId      BigInt    @id @default(autoincrement()) @map("enquiry_line_id")
+  companyId          BigInt    @map("company_id")
+  enquiryId          BigInt    @map("enquiry_id")
+  lineNo             Int       @map("line_no")
+  /// Null when the customer asks for a product that is not in the item master yet.
+  itemId             BigInt?   @map("item_id")
+  productName        String    @map("product_name") @db.VarChar(500)
+  specification      String?   @db.Text
+  quantity           Decimal   @db.Decimal(18, 6)
+  uomId              BigInt?   @map("uom_id")
+  targetDeliveryDate DateTime? @map("target_delivery_date") @db.Date
+  customerReference  String?   @map("customer_reference") @db.VarChar(255)
+
+  enquiry CustomerEnquiry @relation(fields: [enquiryId], references: [enquiryId], onDelete: Cascade)
+  item    Item?           @relation(fields: [itemId], references: [itemId])
+  uom     Uom?            @relation(fields: [uomId], references: [uomId])
+
+  @@unique([enquiryId, lineNo])
+  @@index([companyId])
+  @@index([itemId])
+  @@map("customer_enquiry_lines")
+}
+
+model SalesQuotation {
+  quotationId       BigInt    @id @default(autoincrement()) @map("quotation_id")
+  companyId         BigInt    @map("company_id")
+  quotationNo       String    @map("quotation_no") @db.VarChar(60)
+  customerId        BigInt    @map("customer_id")
+  enquiryId         BigInt?   @map("enquiry_id")
+  contactName       String?   @map("contact_name") @db.VarChar(120)
+  salespersonUserId BigInt    @map("salesperson_user_id")
+  /// Status of the revision in currentRevisionNo: DRAFT | SENT | ACCEPTED | REJECTED
+  status            String    @default("DRAFT") @db.VarChar(20)
+  /// Latest issued revision (0 while Rev 0 is still a draft).
+  currentRevisionNo Int       @default(0) @map("current_revision_no")
+  /// Revision being drafted, if any.
+  draftRevisionNo   Int?      @map("draft_revision_no")
+  createdBy         BigInt?   @map("created_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedBy         BigInt?   @map("updated_by")
+  updatedAt         DateTime? @map("updated_at")
+  rowVersion        Int       @default(1) @map("row_version")
+
+  company     Company                  @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  customer    Customer                 @relation(fields: [customerId], references: [customerId])
+  enquiry     CustomerEnquiry?         @relation(fields: [enquiryId], references: [enquiryId])
+  revisions   SalesQuotationRevision[]
+  customerPos CustomerPurchaseOrder[]
+  salesOrders SalesOrder[]
+
+  @@unique([companyId, quotationNo])
+  @@index([companyId, status])
+  @@index([customerId])
+  @@index([enquiryId])
+  @@map("sales_quotations")
+}
+
+/// One formal offer. Read-only once it leaves DRAFT; numbers are never reused.
+model SalesQuotationRevision {
+  revisionId       BigInt    @id @default(autoincrement()) @map("revision_id")
+  companyId        BigInt    @map("company_id")
+  quotationId      BigInt    @map("quotation_id")
+  revisionNo       Int       @map("revision_no")
+  /// DRAFT | SENT | SUPERSEDED | ACCEPTED | REJECTED
+  status           String    @default("DRAFT") @db.VarChar(20)
+  quotationDate    DateTime  @map("quotation_date") @db.Date
+  validUntil       DateTime  @map("valid_until") @db.Date
+  currencyId       BigInt    @map("currency_id")
+  /// PRICE | DELIVERY | SPECIFICATION | PAYMENT_TERMS | OTHER. Mandatory from Rev 1.
+  revisionReason   String?   @map("revision_reason") @db.VarChar(30)
+  revisionNote     String?   @map("revision_note") @db.VarChar(1000)
+  deliveryPeriod   String?   @map("delivery_period") @db.VarChar(500)
+  deliveryLocation String?   @map("delivery_location") @db.VarChar(500)
+  paymentTerms     String?   @map("payment_terms") @db.VarChar(500)
+  warranty         String?   @db.VarChar(500)
+  installation     String?   @db.VarChar(500)
+  freightTerms     String?   @map("freight_terms") @db.VarChar(500)
+  otherTerms       String?   @map("other_terms") @db.Text
+  internalNotes    String?   @map("internal_notes") @db.Text
+  subtotal         Decimal   @default(0) @db.Decimal(18, 2)
+  discountTotal    Decimal   @default(0) @map("discount_total") @db.Decimal(18, 2)
+  taxableTotal     Decimal   @default(0) @map("taxable_total") @db.Decimal(18, 2)
+  taxTotal         Decimal   @default(0) @map("tax_total") @db.Decimal(18, 2)
+  freightAmount    Decimal   @default(0) @map("freight_amount") @db.Decimal(18, 2)
+  otherCharges     Decimal   @default(0) @map("other_charges") @db.Decimal(18, 2)
+  grandTotal       Decimal   @default(0) @map("grand_total") @db.Decimal(18, 2)
+  sentBy           BigInt?   @map("sent_by")
+  sentAt           DateTime? @map("sent_at")
+  decidedBy        BigInt?   @map("decided_by")
+  decidedAt        DateTime? @map("decided_at")
+  decisionNote     String?   @map("decision_note") @db.VarChar(1000)
+  createdBy        BigInt?   @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedBy        BigInt?   @map("updated_by")
+  updatedAt        DateTime? @map("updated_at")
+
+  quotation   SalesQuotation               @relation(fields: [quotationId], references: [quotationId], onDelete: Cascade)
+  currency    Currency                     @relation(fields: [currencyId], references: [currencyId])
+  lines       SalesQuotationRevisionLine[]
+  customerPos CustomerPurchaseOrder[]
+  salesOrders SalesOrder[]
+
+  @@unique([quotationId, revisionNo])
+  @@index([companyId, status])
+  @@map("sales_quotation_revisions")
+}
+
+model SalesQuotationRevisionLine {
+  revisionLineId BigInt  @id @default(autoincrement()) @map("revision_line_id")
+  companyId      BigInt  @map("company_id")
+  revisionId     BigInt  @map("revision_id")
+  lineNo         Int     @map("line_no")
+  itemId         BigInt  @map("item_id")
+  /// Item text copied at save, so later item edits do not change the offer.
+  itemCode       String  @map("item_code") @db.VarChar(100)
+  itemName       String  @map("item_name") @db.VarChar(500)
+  specification  String? @db.Text
+  quantity       Decimal @db.Decimal(18, 6)
+  uomId          BigInt  @map("uom_id")
+  unitPrice      Decimal @map("unit_price") @db.Decimal(18, 6)
+  /// PERCENT | AMOUNT
+  discountType   String  @default("PERCENT") @map("discount_type") @db.VarChar(10)
+  discountValue  Decimal @default(0) @map("discount_value") @db.Decimal(18, 6)
+  taxPct         Decimal @default(0) @map("tax_pct") @db.Decimal(8, 3)
+  grossAmount    Decimal @map("gross_amount") @db.Decimal(18, 2)
+  discountAmount Decimal @map("discount_amount") @db.Decimal(18, 2)
+  taxableAmount  Decimal @map("taxable_amount") @db.Decimal(18, 2)
+  taxAmount      Decimal @map("tax_amount") @db.Decimal(18, 2)
+  lineTotal      Decimal @map("line_total") @db.Decimal(18, 2)
+
+  revision        SalesQuotationRevision      @relation(fields: [revisionId], references: [revisionId], onDelete: Cascade)
+  item            Item                        @relation(fields: [itemId], references: [itemId])
+  uom             Uom                         @relation(fields: [uomId], references: [uomId])
+  customerPoLines CustomerPurchaseOrderLine[]
+
+  @@unique([revisionId, lineNo])
+  @@index([companyId])
+  @@index([itemId])
+  @@map("sales_quotation_revision_lines")
+}
+
+/// The customer's own PO, recorded and checked against the quotation revision it was placed on.
+/// A partial unique index (company, customer, PO number) ignores REJECTED rows; see the migration.
+model CustomerPurchaseOrder {
+  customerPoId        BigInt    @id @default(autoincrement()) @map("customer_po_id")
+  companyId           BigInt    @map("company_id")
+  customerPoNo        String    @map("customer_po_no") @db.VarChar(80)
+  poDate              DateTime  @map("po_date") @db.Date
+  receivedDate        DateTime  @map("received_date") @db.Date
+  customerId          BigInt    @map("customer_id")
+  quotationId         BigInt    @map("quotation_id")
+  revisionId          BigInt    @map("revision_id")
+  currencyId          BigInt    @map("currency_id")
+  /// PENDING | VERIFIED | CLARIFICATION | REJECTED
+  status              String    @default("PENDING") @db.VarChar(20)
+  deliveryTerms       String?   @map("delivery_terms") @db.VarChar(500)
+  deliveryLocation    String?   @map("delivery_location") @db.VarChar(500)
+  paymentTerms        String?   @map("payment_terms") @db.VarChar(500)
+  notes               String?   @db.Text
+  verificationNotes   String?   @map("verification_notes") @db.Text
+  /// True when an approver accepted the PO although it differs from the quotation.
+  differencesApproved Boolean   @default(false) @map("differences_approved")
+  verifiedBy          BigInt?   @map("verified_by")
+  verifiedAt          DateTime? @map("verified_at")
+  subtotal            Decimal   @default(0) @db.Decimal(18, 2)
+  discountTotal       Decimal   @default(0) @map("discount_total") @db.Decimal(18, 2)
+  taxableTotal        Decimal   @default(0) @map("taxable_total") @db.Decimal(18, 2)
+  taxTotal            Decimal   @default(0) @map("tax_total") @db.Decimal(18, 2)
+  freightAmount       Decimal   @default(0) @map("freight_amount") @db.Decimal(18, 2)
+  otherCharges        Decimal   @default(0) @map("other_charges") @db.Decimal(18, 2)
+  grandTotal          Decimal   @default(0) @map("grand_total") @db.Decimal(18, 2)
+  createdBy           BigInt?   @map("created_by")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedBy           BigInt?   @map("updated_by")
+  updatedAt           DateTime? @map("updated_at")
+  rowVersion          Int       @default(1) @map("row_version")
+
+  company     Company                     @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  customer    Customer                    @relation(fields: [customerId], references: [customerId])
+  quotation   SalesQuotation              @relation(fields: [quotationId], references: [quotationId])
+  revision    SalesQuotationRevision      @relation(fields: [revisionId], references: [revisionId])
+  currency    Currency                    @relation(fields: [currencyId], references: [currencyId])
+  lines       CustomerPurchaseOrderLine[]
+  salesOrders SalesOrder[]
+
+  @@index([companyId, status])
+  @@index([customerId])
+  @@index([quotationId])
+  @@index([revisionId])
+  @@map("customer_purchase_orders")
+}
+
+model CustomerPurchaseOrderLine {
+  customerPoLineId BigInt    @id @default(autoincrement()) @map("customer_po_line_id")
+  companyId        BigInt    @map("company_id")
+  customerPoId     BigInt    @map("customer_po_id")
+  lineNo           Int       @map("line_no")
+  /// Quoted line this one answers. Null when the customer added a line that was not quoted.
+  revisionLineId   BigInt?   @map("revision_line_id")
+  itemId           BigInt    @map("item_id")
+  itemCode         String    @map("item_code") @db.VarChar(100)
+  itemName         String    @map("item_name") @db.VarChar(500)
+  specification    String?   @db.Text
+  quantity         Decimal   @db.Decimal(18, 6)
+  uomId            BigInt    @map("uom_id")
+  unitPrice        Decimal   @map("unit_price") @db.Decimal(18, 6)
+  discountType     String    @default("PERCENT") @map("discount_type") @db.VarChar(10)
+  discountValue    Decimal   @default(0) @map("discount_value") @db.Decimal(18, 6)
+  taxPct           Decimal   @default(0) @map("tax_pct") @db.Decimal(8, 3)
+  grossAmount      Decimal   @map("gross_amount") @db.Decimal(18, 2)
+  discountAmount   Decimal   @map("discount_amount") @db.Decimal(18, 2)
+  taxableAmount    Decimal   @map("taxable_amount") @db.Decimal(18, 2)
+  taxAmount        Decimal   @map("tax_amount") @db.Decimal(18, 2)
+  lineTotal        Decimal   @map("line_total") @db.Decimal(18, 2)
+  deliveryDate     DateTime? @map("delivery_date") @db.Date
+
+  customerPo      CustomerPurchaseOrder       @relation(fields: [customerPoId], references: [customerPoId], onDelete: Cascade)
+  revisionLine    SalesQuotationRevisionLine? @relation(fields: [revisionLineId], references: [revisionLineId])
+  item            Item                        @relation(fields: [itemId], references: [itemId])
+  uom             Uom                         @relation(fields: [uomId], references: [uomId])
+  salesOrderLines SalesOrderLine[]
+
+  @@unique([customerPoId, lineNo])
+  @@index([companyId])
+  @@index([itemId])
+  @@index([revisionLineId])
+  @@map("customer_purchase_order_lines")
+}
+
+/// Internal order. Prices and terms are a snapshot of the verified PO.
+/// A partial unique index allows one non-cancelled order per customer PO; see the migration.
+model SalesOrder {
+  salesOrderId          BigInt    @id @default(autoincrement()) @map("sales_order_id")
+  companyId             BigInt    @map("company_id")
+  branchId              BigInt?   @map("branch_id")
+  salesOrderNo          String    @map("sales_order_no") @db.VarChar(60)
+  orderDate             DateTime  @map("order_date") @db.Date
+  customerId            BigInt    @map("customer_id")
+  enquiryId             BigInt?   @map("enquiry_id")
+  quotationId           BigInt    @map("quotation_id")
+  revisionId            BigInt    @map("revision_id")
+  customerPoId          BigInt    @map("customer_po_id")
+  currencyId            BigInt    @map("currency_id")
+  salespersonUserId     BigInt    @map("salesperson_user_id")
+  /// DRAFT | PENDING_APPROVAL | CONFIRMED | IN_PROGRESS | PARTIALLY_DELIVERED | COMPLETED | CANCELLED
+  status                String    @default("DRAFT") @db.VarChar(20)
+  requestedDeliveryDate DateTime? @map("requested_delivery_date") @db.Date
+  deliveryTerms         String?   @map("delivery_terms") @db.VarChar(500)
+  deliveryLocation      String?   @map("delivery_location") @db.VarChar(500)
+  paymentTerms          String?   @map("payment_terms") @db.VarChar(500)
+  warranty              String?   @db.VarChar(500)
+  installation          String?   @db.VarChar(500)
+  freightTerms          String?   @map("freight_terms") @db.VarChar(500)
+  otherTerms            String?   @map("other_terms") @db.Text
+  notes                 String?   @db.Text
+  internalNotes         String?   @map("internal_notes") @db.Text
+  subtotal              Decimal   @default(0) @db.Decimal(18, 2)
+  discountTotal         Decimal   @default(0) @map("discount_total") @db.Decimal(18, 2)
+  taxableTotal          Decimal   @default(0) @map("taxable_total") @db.Decimal(18, 2)
+  taxTotal              Decimal   @default(0) @map("tax_total") @db.Decimal(18, 2)
+  freightAmount         Decimal   @default(0) @map("freight_amount") @db.Decimal(18, 2)
+  otherCharges          Decimal   @default(0) @map("other_charges") @db.Decimal(18, 2)
+  grandTotal            Decimal   @default(0) @map("grand_total") @db.Decimal(18, 2)
+  approvedBy            BigInt?   @map("approved_by")
+  approvedAt            DateTime? @map("approved_at")
+  cancelledBy           BigInt?   @map("cancelled_by")
+  cancelledAt           DateTime? @map("cancelled_at")
+  cancelReason          String?   @map("cancel_reason") @db.VarChar(1000)
+  createdBy             BigInt?   @map("created_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedBy             BigInt?   @map("updated_by")
+  updatedAt             DateTime? @map("updated_at")
+  rowVersion            Int       @default(1) @map("row_version")
+
+  company    Company                @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  branch     Branch?                @relation(fields: [branchId], references: [branchId])
+  customer   Customer               @relation(fields: [customerId], references: [customerId])
+  enquiry    CustomerEnquiry?       @relation(fields: [enquiryId], references: [enquiryId])
+  quotation  SalesQuotation         @relation(fields: [quotationId], references: [quotationId])
+  revision   SalesQuotationRevision @relation(fields: [revisionId], references: [revisionId])
+  customerPo CustomerPurchaseOrder  @relation(fields: [customerPoId], references: [customerPoId])
+  currency   Currency               @relation(fields: [currencyId], references: [currencyId])
+  lines      SalesOrderLine[]
+
+  @@unique([companyId, salesOrderNo])
+  @@index([companyId, status])
+  @@index([companyId, orderDate])
+  @@index([customerId])
+  @@index([enquiryId])
+  @@index([quotationId])
+  @@index([customerPoId])
+  @@map("sales_orders")
+}
+
+/// planned / produced / delivered are written by later modules (planning, manufacturing, dispatch).
+model SalesOrderLine {
+  salesOrderLineId BigInt    @id @default(autoincrement()) @map("sales_order_line_id")
+  companyId        BigInt    @map("company_id")
+  salesOrderId     BigInt    @map("sales_order_id")
+  lineNo           Int       @map("line_no")
+  customerPoLineId BigInt    @map("customer_po_line_id")
+  itemId           BigInt    @map("item_id")
+  itemCode         String    @map("item_code") @db.VarChar(100)
+  itemName         String    @map("item_name") @db.VarChar(500)
+  specification    String?   @db.Text
+  orderedQty       Decimal   @map("ordered_qty") @db.Decimal(18, 6)
+  plannedQty       Decimal   @default(0) @map("planned_qty") @db.Decimal(18, 6)
+  producedQty      Decimal   @default(0) @map("produced_qty") @db.Decimal(18, 6)
+  deliveredQty     Decimal   @default(0) @map("delivered_qty") @db.Decimal(18, 6)
+  /// Stays null until the Accounts module exists.
+  invoicedQty      Decimal?  @map("invoiced_qty") @db.Decimal(18, 6)
+  uomId            BigInt    @map("uom_id")
+  unitPrice        Decimal   @map("unit_price") @db.Decimal(18, 6)
+  discountType     String    @default("PERCENT") @map("discount_type") @db.VarChar(10)
+  discountValue    Decimal   @default(0) @map("discount_value") @db.Decimal(18, 6)
+  taxPct           Decimal   @default(0) @map("tax_pct") @db.Decimal(8, 3)
+  grossAmount      Decimal   @map("gross_amount") @db.Decimal(18, 2)
+  discountAmount   Decimal   @map("discount_amount") @db.Decimal(18, 2)
+  taxableAmount    Decimal   @map("taxable_amount") @db.Decimal(18, 2)
+  taxAmount        Decimal   @map("tax_amount") @db.Decimal(18, 2)
+  lineTotal        Decimal   @map("line_total") @db.Decimal(18, 2)
+  deliveryDate     DateTime? @map("delivery_date") @db.Date
+  deliveryLocation String?   @map("delivery_location") @db.VarChar(500)
+
+  salesOrder     SalesOrder                @relation(fields: [salesOrderId], references: [salesOrderId], onDelete: Cascade)
+  customerPoLine CustomerPurchaseOrderLine @relation(fields: [customerPoLineId], references: [customerPoLineId])
+  item           Item                      @relation(fields: [itemId], references: [itemId])
+  uom            Uom                       @relation(fields: [uomId], references: [uomId])
+
+  @@unique([salesOrderId, lineNo])
+  @@index([companyId])
+  @@index([itemId])
+  @@index([customerPoLineId])
+  @@map("sales_order_lines")
+}
+
+/// Activity timeline of every sales document. Rows are only ever inserted.
+model SalesDocumentStatusHistory {
+  historyId    BigInt   @id @default(autoincrement()) @map("history_id")
+  companyId    BigInt   @map("company_id")
+  /// ENQUIRY | QUOTATION | CUSTOMER_PO | SALES_ORDER
+  documentType String   @map("document_type") @db.VarChar(20)
+  documentId   BigInt   @map("document_id")
+  /// Quotations only.
+  revisionNo   Int?     @map("revision_no")
+  action       String   @db.VarChar(40)
+  fromStatus   String?  @map("from_status") @db.VarChar(20)
+  toStatus     String?  @map("to_status") @db.VarChar(20)
+  note         String?  @db.VarChar(1000)
+  performedBy  BigInt   @map("performed_by")
+  performedAt  DateTime @default(now()) @map("performed_at")
+
+  company Company @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+
+  @@index([companyId, documentType, documentId])
+  @@index([companyId, performedAt])
+  @@map("sales_document_status_history")
+}

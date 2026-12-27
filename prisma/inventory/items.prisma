@@ -102,6 +102,10 @@ model Item {
   bomsAsParent           Bom[]                   @relation("BomParentItem")
   bomLinesAsComponent    BomLine[]               @relation("BomComponentItem")
   machine                Machine?
+  enquiryLines CustomerEnquiryLine[]
+  quotationRevisionLines SalesQuotationRevisionLine[]
+  customerPoLines CustomerPurchaseOrderLine[]
+  salesOrderLines SalesOrderLine[]
 
   @@unique([companyId, itemCode])
   @@index([companyId])

@@ -80,7 +80,13 @@ export function expandSupplyChainModulePermission(code: string): string[] {
  */
 export const CRM_RESOURCES = [
   { resource: 'customers', displayName: 'Customers' },
+  { resource: 'customer_enquiries', displayName: 'Customer Enquiries' },
+  /** :approve = mark sent, accepted or rejected */
   { resource: 'sales_quotations', displayName: 'Sales Quotations' },
+  /** :approve = verify, return for clarification or reject */
+  { resource: 'customer_purchase_orders', displayName: 'Customer Purchase Orders' },
+  /** :approve = confirm, :delete = cancel */
+  { resource: 'sales_orders', displayName: 'Sales Orders' },
 ] as const;
 
 export type CrmResource = (typeof CRM_RESOURCES)[number]['resource'];

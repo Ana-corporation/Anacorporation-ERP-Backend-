@@ -66,6 +66,10 @@ model Uom {
   boms            Bom[]             @relation("BomUom")
   bomLines        BomLine[]         @relation("BomLineUom")
   machineSettings MachineSettings[] @relation("MachineSettingsUom")
+  enquiryLines CustomerEnquiryLine[]
+  quotationRevisionLines SalesQuotationRevisionLine[]
+  customerPoLines CustomerPurchaseOrderLine[]
+  salesOrderLines SalesOrderLine[]
 
   @@index([companyId])
   @@map("uoms")

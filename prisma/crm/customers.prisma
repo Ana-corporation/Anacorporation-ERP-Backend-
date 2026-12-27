@@ -36,6 +36,10 @@ model Customer {
   contacts       CustomerContact[]
   boms           Bom[]
   machines       Machine[]
+  enquiries CustomerEnquiry[]
+  salesQuotations SalesQuotation[]
+  customerPurchaseOrders CustomerPurchaseOrder[]
+  salesOrders SalesOrder[]
 
   @@unique([companyId, customerCode])
   @@index([companyId])

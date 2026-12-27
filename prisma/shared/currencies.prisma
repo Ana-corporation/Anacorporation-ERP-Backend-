@@ -20,6 +20,9 @@ model Currency {
   purchaseOrders        PurchaseOrder[]
   purchaseApprovalRules PurchaseApprovalRule[]
   customers             Customer[]
+  quotationRevisions SalesQuotationRevision[]
+  customerPurchaseOrders CustomerPurchaseOrder[]
+  salesOrders SalesOrder[]
 
   @@map("currencies")
 }

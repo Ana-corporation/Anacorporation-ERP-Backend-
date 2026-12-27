@@ -27,6 +27,7 @@ model Branch {
   inventoryDocumentLines   InventoryDocumentLine[]
   stockBalances            StockBalance[]
   stockLedgerEntries       StockLedgerEntry[]
+  salesOrders SalesOrder[]
 
   @@unique([companyId, branchCode])
   @@index([companyId])

@@ -437,6 +437,8 @@ enum NumberSeriesDocumentType {
   SALES_QUOTATION
   EMPLOYEE
   BOM
+  SALES_ENQUIRY
+  SALES_ORDER
 
   @@map("number_series_document_type")
 }

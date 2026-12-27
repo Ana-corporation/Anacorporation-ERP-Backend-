@@ -29,7 +29,6 @@
     "test",
     "src/modules/inventory/items/**",
     "src/modules/assets/**",
-    "src/modules/sales/**",
     "src/modules/reports/**",
     "src/modules/accounting/**",
     "src/modules/hrms/**",

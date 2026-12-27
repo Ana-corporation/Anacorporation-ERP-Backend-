@@ -1,5 +1,5 @@
 /** Same labels as the Prisma enums (number_series_* in enums.prisma). */
-export type NumberSeriesDocumentTypeValue = 'ITEM' | 'CUSTOMER' | 'SALES_QUOTATION' | 'EMPLOYEE' | 'BOM';
+export type NumberSeriesDocumentTypeValue = 'ITEM' | 'CUSTOMER' | 'SALES_QUOTATION' | 'EMPLOYEE' | 'BOM' | 'SALES_ENQUIRY' | 'SALES_ORDER';
 export type NumberSeriesSegmentSourceValue = 'STORE' | 'ITEM_GROUP' | 'NONE';
 export type NumberSeriesSeparatorValue = 'NONE' | 'HYPHEN' | 'SLASH';
 export type NumberSeriesResetValue = 'NEVER' | 'YEARLY' | 'FISCAL_YEAR';
@@ -10,6 +10,8 @@ export const NUMBER_SERIES_DOCUMENT_LABELS: Record<NumberSeriesDocumentTypeValue
   SALES_QUOTATION: 'Sales Quotation',
   EMPLOYEE: 'Employee Code',
   BOM: 'Bill of Materials',
+  SALES_ENQUIRY: 'Customer Enquiry',
+  SALES_ORDER: 'Sales Order',
 };
 
 /** Non-ITEM types: one NONE line + period counters; ITEM keeps its segment lines untouched. */
@@ -35,6 +37,9 @@ export const PATTERN_SERIES_DEFAULTS: Record<
   SALES_QUOTATION: { prefix: 'QT', serialLength: 4, serialReset: 'FISCAL_YEAR', pattern: '{PREFIX}/{FY}/{SEQ}' },
   EMPLOYEE: { prefix: 'EMP', serialLength: 5, serialReset: 'NEVER', pattern: null },
   BOM: { prefix: 'BOM', serialLength: 5, serialReset: 'NEVER', pattern: null },
+  SALES_ENQUIRY: { prefix: 'ENQ', serialLength: 4, serialReset: 'FISCAL_YEAR', pattern: '{PREFIX}/{FY}/{SEQ}' },
+  /** SO00001: customised machines only accept SO + 5 digits (SALES_ORDER_NO_PATTERN). */
+  SALES_ORDER: { prefix: 'SO', serialLength: 5, serialReset: 'NEVER', pattern: null },
 };
 
 /** {PREFIX} {FY} {YYYY} {YY} {MM} {SEQ}; everything else in the pattern is a literal. */
